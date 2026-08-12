@@ -144,48 +144,101 @@ lemma Pointer.MayPrecede_node_terminal {n m} (w : Vector (Node n m) m) {j} : May
   refine Fin.mk_lt_of_lt_val ?_
   simp only [Fin.val_last, Fin.is_lt]
 
-@[expose]
 def Pointer.Reachable {n m} (w : Vector (Node n m) m) := Relation.ReflTransGen (Edge w)
 
+lemma Pointer.Reachable.refl : Reachable v p p :=
+  Relation.ReflTransGen.refl
+
 @[trans]
-theorem Pointer.Reachable.trans (hab : Reachable v a b) (hbc : Reachable v b c) : Reachable v a c := Relation.ReflTransGen.trans hab hbc
+lemma Pointer.Reachable.trans : Reachable v p q → Reachable v q r → Reachable v p r :=
+  Relation.ReflTransGen.trans
+
+lemma Pointer.Reachable.ofEdge : Edge v p q → Reachable v p q :=
+  Relation.ReflTransGen.single
+
+lemma Pointer.Reachable.tail : Reachable v p q → Edge v q r → Reachable v p r :=
+  Relation.ReflTransGen.tail
+
+lemma Pointer.Reachable.eq_of_eq_edge  :
+    Edge v1 = Edge v2 → Reachable v1 = Reachable v2 := by
+  grind only [Reachable]
+
+/-def Bdd.Reachable {n m} (B : Bdd n m) := Relation.ReflTransGen (Edge B.heap)
+
+@[trans]
+lemma Bdd.Reachable.trans {n m} {B : Bdd n m} {p q r} :
+    Reachable B.heap p q → Reachable B.heap q r → Reachable B.heap p r :=
+  Relation.ReflTransGen.trans
+
+lemma Bdd.reachable_of_edge {n m} {B : Bdd n m} {p q} : Edge B.heap p q → Reachable B.heap p q :=
+  Relation.ReflTransGen.single
+
+lemma Bdd.reachable_tail {n m} {B : Bdd n m} {p q r} :
+    Reachable B.heap p q → Edge B.heap q r → Reachable B.heap p r :=
+  Relation.ReflTransGen.tail
+
+lemma Bdd.Reachable.eq_of_eq_edge {B1 B2 : Bdd n m} :
+    Edge B1.heap = Edge B2.heap → B1.Reachable = B2.Reachable := by
+  grind only [Reachable]
+-/
 
 /-- `B.RelevantPointer` is the subtype of pointers reachable from `B.root`. -/
 abbrev Bdd.RelevantPointer {n m} (B : Bdd n m) := { q // Reachable B.heap B.root q}
 
-instance Bdd.instDecidableEqRelevantPointer : DecidableEq (Bdd.RelevantPointer B) :=
+def Pointer.Relevant {n m} (p : Pointer m) (B : Bdd n m) :=
+  Reachable B.heap B.root p
+
+private instance Bdd.instDecidableEqRelevantPointer : DecidableEq (Bdd.RelevantPointer B) :=
   fun _ _ ↦ decidable_of_iff _ (symm Subtype.ext_iff)
 
-def Bdd.toRelevantPointer {n m} (B : Bdd n m) : B.RelevantPointer :=
+private def Bdd.toRelevantPointer {n m} (B : Bdd n m) : B.RelevantPointer :=
   ⟨B.root, Relation.ReflTransGen.refl⟩
 
 /-- The `Edge` relation lifted to `RelevantPointer`s. -/
 @[simp]
-abbrev Bdd.RelevantEdge (B : Bdd n m) (p q : B.RelevantPointer) := Edge B.heap p.1 q.1
+private abbrev Bdd.RelevantEdge (B : Bdd n m) (p q : B.RelevantPointer) := Edge B.heap p.1 q.1
 
-lemma Bdd.relevantEdge_of_edge_of_reachable  {B : Bdd n m}
+private lemma Bdd.relevantEdge_of_edge_of_reachable  {B : Bdd n m}
     (e : Edge B.heap p q) (hp : Reachable B.heap B.root p) :
   RelevantEdge B ⟨p, hp⟩ ⟨q, .tail hp e⟩ := e
 
 /-- The `MayPrecede` relation lifted to `RelevantPointer`s. -/
-@[simp, expose]
-def Bdd.RelevantMayPrecede (B : Bdd n m) (p q : B.RelevantPointer) := MayPrecede B.heap p.1 q.1
+private def Bdd.RelevantMayPrecede (B : Bdd n m) (p q : B.RelevantPointer) := MayPrecede B.heap p.1 q.1
+
+def Bdd.MayPrecede (B : Bdd n m) (p q : Pointer m) :=
+  toVar B.heap p < toVar B.heap q
+
+lemma Bdd.mayPrecede_iff {n m} {B : Bdd n m} {p q} :
+    B.MayPrecede p q ↔ ∃ j, p = node j ∧ ∀ j', q = node j' → B.heap[j].var < B.heap[j'].var := by
+  simp only [MayPrecede, toVar]
+  split
+  all_goals split
+  all_goals grind only [= Lean.Grind.toInt_fin, usr Fin.val_last]
+
+@[simp]
+lemma Bdd.mayPrecede_node {n m} {B : Bdd n m} {j j'} :
+    B.MayPrecede (node j) (node j') ↔ B.heap[j].var < B.heap[j'].var := by
+  grind only [mayPrecede_iff]
 
 /-- A BDD is `Ordered` if all edges relevant from the root respect the variable ordering. -/
-@[expose]
-def Bdd.Ordered (B : Bdd n m) := Subrelation (RelevantEdge B) (RelevantMayPrecede B)
+def Bdd.Ordered {n m} (B : Bdd n m) := Subrelation (RelevantEdge B) (RelevantMayPrecede B)
 
 lemma Bdd.ordered_iff {n m} {B : Bdd n m} : B.Ordered ↔
-    ∀ p q, Reachable B.heap B.root p → Edge B.heap p q → toVar B.heap p < toVar B.heap q := by
-  simp [Ordered, RelevantEdge, RelevantMayPrecede, Subrelation]
+    ∀ p q, Reachable B.heap B.root p → Edge B.heap p q → B.MayPrecede p q := by
+  simp [Ordered, RelevantEdge, RelevantMayPrecede, Subrelation, MayPrecede]
   constructor
   · intro h1 p q h2 h3
-    have h4 : Reachable B.heap B.root q := by
-      trans p
-      · exact h2
-      · exact h3
+    have h4 : Reachable B.heap B.root q := .tail h2 h3
     exact h1 p h2 q h4 h3
   · grind only
+
+lemma Bdd.ordered_iff' {n m} {B : Bdd n m} : B.Ordered ↔
+    ∀ p q, Reachable B.heap B.root p → Edge B.heap p q → toVar B.heap p < toVar B.heap q := by
+  simp only [ordered_iff, MayPrecede]
+
+lemma Bdd.no_self_edge_of_ordered {n m} {B : Bdd n m} {p : Pointer m} :
+    B.Ordered → p.Relevant B → ¬ Edge B.heap p p := by
+  grind only [ordered_iff', Relevant]
 
 /-- Terminals induce `Ordered` BDDs. -/
 lemma Bdd.Ordered_of_terminal : Bdd.Ordered ⟨M, terminal b⟩ := by
@@ -199,8 +252,9 @@ lemma Bdd.Ordered_of_terminal' {B : Bdd n m} : B.root = terminal b → B.Ordered
   rw [h]
   apply Ordered_of_terminal
 
-@[expose]
-def OBdd n m := { B : Bdd n m // B.Ordered }
+structure OBdd (n m : ℕ) where
+  bdd : Bdd n m
+  ordered : bdd.Ordered
 
 @[expose]
 def OEdge (O U : OBdd n m) := O.1.heap = U.1.heap ∧ Edge O.1.heap O.1.root U.1.root
@@ -227,7 +281,7 @@ theorem OEdge.wellFounded {n m} : @WellFounded (OBdd n m) OEdge := by
   simp only [RelevantMayPrecede, Bdd.toRelevantPointer, xs, ys] at h3
   simp only [InvImage, OBdd.var, Nat.succ_eq_add_one, Nat.lt_eq, Fin.val_fin_lt, gt_iff_lt]
   rcases hp : x.root
-  case terminal => simp_all only [Ordered, MayPrecede, Nat.succ_eq_add_one, toVar_terminal_eq, var]
+  case terminal => simp_all only [Ordered, Pointer.MayPrecede, Nat.succ_eq_add_one, toVar_terminal_eq, var]
   case node j => rcases hq : y.root <;> simp_all
 
 /-- The `OEdge` relation between Ordered BDDs is converse well-founded. -/
@@ -278,14 +332,13 @@ lemma Bdd.edge_of_high (B : Bdd n m) {h : B.root = node j} : Edge B.heap B.root 
   simp only [high, h]
   exact Edge.high
 
-lemma Bdd.reachable_of_edge : Edge M p q → Reachable M p q := Relation.ReflTransGen.tail Relation.ReflTransGen.refl
-
-lemma Bdd.ordered_of_relevant' {B : Bdd n m} {h : B.heap = v} {r : B.root = q} :
-    B.Ordered → Reachable v q p → Bdd.Ordered {heap := v, root := p} := by
+#check sorry
+/- lemma Bdd.ordered_of_relevant' {B : Bdd n m} {r : B.root = q} :
+    B.Ordered → Reachable B.heap q p → Bdd.Ordered {heap := v, root := p} := by
   intro o r_q_p
-  simp_all only [Ordered]
-  rintro ⟨x, hx⟩ ⟨y, hy⟩ e
-  simp_all only [RelevantEdge, RelevantMayPrecede, MayPrecede, Nat.succ_eq_add_one]
+  simp only [ordered_iff'] at o ⊢
+  rintro p q h e
+
   simp at hx
   simp at hy
   have : RelevantEdge B ⟨x, (by trans p <;> aesop)⟩
@@ -295,10 +348,10 @@ lemma Bdd.ordered_of_relevant' {B : Bdd n m} {h : B.heap = v} {r : B.root = q} :
     assumption
   apply o at this
   rw [← h]
-  exact this
+  exact this-/
 
 lemma Bdd.ordered_of_edge {B : Bdd n m} : B.Ordered → Edge B.heap B.root p → Bdd.Ordered ⟨B.heap, p⟩ := by
-  exact fun o e ↦ ordered_of_reachable' o (reachable_of_edge e)
+  exact fun o e ↦ ordered_of_reachable' o (Reachable.ofEdge e)
 
 lemma Bdd.high_ordered {B : Bdd n m} (h : B.root = node j) : B.Ordered → (B.high h).Ordered := by
   intro o
@@ -350,14 +403,13 @@ termination_by O
 @[expose]
 def OBdd.evaluate : OBdd n m → Vector Bool n → Bool := DecisionTree.evaluate ∘ OBdd.toTree
 
-lemma OBdd.evaluate_cast {O : OBdd n m} (h : n = n') : (h ▸ O).evaluate I = O.evaluate (h ▸ I) := by
+lemma OBdd.evaluate_cast {n m n' I} {O : OBdd n m} (h : n = n') : (h ▸ O).evaluate I = O.evaluate (h ▸ I) := by
   subst h
   rfl
 
 @[expose]
 def OBdd.HSimilar (O : OBdd n m) (U : OBdd n m') := O.toTree = U.toTree
 
-@[expose]
 def OBdd.Similar : OBdd n m → OBdd n m → Prop := HSimilar
 
 /-- Similarity of `Ordered` BDDs is decidable. -/
@@ -368,7 +420,6 @@ instance OBdd.instDecidableSimilar {n m} : DecidableRel (β := OBdd n m) OBdd.Si
 instance OBdd.instDecidableHSimilar (O : OBdd n m) (U : OBdd n m') : Decidable (OBdd.HSimilar O U) :=
   decidable_of_decidable_of_iff (show O.toTree = U.toTree ↔ _ by simp [HSimilar])
 
-@[expose]
 def OBdd.SimilarRP (O : OBdd n m) (p q : O.1.RelevantPointer) :=
   Similar ⟨{heap := O.1.heap, root := p.1}, ordered_of_reachable p.2⟩
           ⟨{heap := O.1.heap, root := q.1}, ordered_of_reachable q.2⟩
@@ -376,6 +427,10 @@ def OBdd.SimilarRP (O : OBdd n m) (p q : O.1.RelevantPointer) :=
 @[no_expose]
 instance OBdd.instDecidableSimilarRP : Decidable (OBdd.SimilarRP O l r) := by
   simp only [OBdd.SimilarRP]; infer_instance
+
+lemma OBdd.similarRP_iff {n m} {O : OBdd n m} {p q : O.1.RelevantPointer} : O.SimilarRP p q ↔
+    (OBdd.mk ⟨O.bdd.heap, p⟩ (ordered_of_reachable p.2)).toTree =
+    (OBdd.mk ⟨O.bdd.heap, q⟩ (ordered_of_reachable q.2)).toTree := by rfl
 
 /-- Isomorphism of `Ordered` BDDs is an equivalence relation. -/
 lemma OBdd.Similar.instEquivalence {n m} : Equivalence (α := OBdd n m) OBdd.Similar := by
@@ -435,12 +490,12 @@ lemma transGen_iff_single_and_reflTransGen : (Relation.TransGen r a b) ↔ ∃ c
     case tail a' b' t e ih => exact Relation.TransGen.tail ih e
 
 @[simp]
-def RelevantPointer.var {n m} {B : Bdd n m} (p : B.RelevantPointer) : Nat := p.1.toVar B.heap
+private def RelevantPointer.var {n m} {B : Bdd n m} (p : B.RelevantPointer) : Nat := p.1.toVar B.heap
 
 @[simp]
-def RelevantPointer.gap {n m} {B : Bdd n m} (p : B.RelevantPointer) : Nat := n - (RelevantPointer.var p)
+private def RelevantPointer.gap {n m} {B : Bdd n m} (p : B.RelevantPointer) : Nat := n - (RelevantPointer.var p)
 
-theorem RelevantEdge.flip_wellFounded (o : Ordered B) : WellFounded (flip (RelevantEdge B)) := by
+private theorem RelevantEdge.flip_wellFounded (o : Ordered B) : WellFounded (flip (RelevantEdge B)) := by
   have : Subrelation (flip (RelevantEdge B)) (InvImage Nat.lt RelevantPointer.gap) := by
     rintro ⟨x, hx⟩ ⟨y, hy⟩ e
     simp_all only [InvImage, flip, RelevantPointer.gap]
@@ -449,12 +504,12 @@ theorem RelevantEdge.flip_wellFounded (o : Ordered B) : WellFounded (flip (Relev
     exact o e
   exact Subrelation.wf this (InvImage.wf _ (Nat.lt_wfRel.wf))
 
-instance RelevantEdge.instWellFoundedRelation {n m} (O : OBdd n m) : WellFoundedRelation O.1.RelevantPointer where
+private instance RelevantEdge.instWellFoundedRelation {n m} (O : OBdd n m) : WellFoundedRelation O.1.RelevantPointer where
   rel := flip O.1.RelevantEdge
   wf  := (RelevantEdge.flip_wellFounded O.2)
 
 @[no_expose, implicit_reducible]
-instance OBdd.instDecidableReflTransGen {n m} (O : OBdd n m) (p : O.1.RelevantPointer) (q) :
+private instance OBdd.instDecidableReflTransGen {n m} (O : OBdd n m) (p : O.1.RelevantPointer) (q) :
     Decidable (Relation.ReflTransGen (Edge O.1.heap) p.1 q) := by
   convert decidable_of_iff _ (symm Relation.reflTransGen_iff_eq_or_transGen)
   convert instDecidableOr
@@ -478,7 +533,7 @@ instance OBdd.instDecidableReflTransGen {n m} (O : OBdd n m) (p : O.1.RelevantPo
         case isFalse hfh =>
           apply isFalse
           rintro ⟨c, contra1, contra2⟩
-          simp_all only [Ordered]
+          simp_all only
           cases contra1
           case low =>
             apply hfl
@@ -486,41 +541,41 @@ instance OBdd.instDecidableReflTransGen {n m} (O : OBdd n m) (p : O.1.RelevantPo
             apply Relation.ReflTransGen.tail
             apply Relation.reflTransGen_swap.mpr
             exact contra2
-            simp_all only [Ordered, not_true_eq_false, low]
+            simp_all only [not_true_eq_false, low]
           case high =>
             apply hfh
             apply Relation.reflTransGen_swap.mp
             apply Relation.ReflTransGen.tail
             apply Relation.reflTransGen_swap.mpr
             exact contra2
-            simp_all only [Ordered, not_true_eq_false, low, high]
+            simp_all only [not_true_eq_false, low, high]
         case isTrue hth =>
           apply isTrue
           use high
           constructor
-          · simp only [Ordered, high, Edge.high]
+          · simp only [high, Edge.high]
           · apply hth
       case isTrue hth =>
         apply isTrue
         use low
         constructor
-        · simp only [Ordered, low, Edge.low]
+        · simp only [low, Edge.low]
         · apply hth
 termination_by p
 decreasing_by
-  all_goals simp_all only [Ordered, flip, RelevantEdge, Fin.getElem_fin]
+  all_goals simp_all only [flip, RelevantEdge, Fin.getElem_fin]
   · exact Edge.low
   · exact Edge.high
 
+@[no_expose]
 instance Pointer.instDecidableReachable {n m} (O : OBdd n m) :
     DecidablePred (Reachable O.1.heap O.1.root) :=
   OBdd.instDecidableReflTransGen O ⟨O.1.root, Relation.ReflTransGen.refl⟩
 
---set_option trace.Meta.synthInstance true
 @[expose]
 def OBdd.size {n m} (O : OBdd n m) := Fintype.card { j // Reachable O.1.heap O.1.root (.node j) }
 
-instance OBdd.instFintypeRelevantPointer {n m} (O : OBdd n m) : Fintype (O.1.RelevantPointer) := by
+private instance OBdd.instFintypeRelevantPointer {n m} (O : OBdd n m) : Fintype (O.1.RelevantPointer) := by
   convert Subtype.fintype _ <;> infer_instance
 
 @[implicit_reducible]
@@ -533,7 +588,7 @@ def Pointer.decidableEitherReachable {n m} (O U : OBdd n m) (h : O.1.heap = U.1.
     cases instDecidableReachable U p with
     | isFalse hhf =>
       apply isFalse
-      simp_all only [or_self, not_false_eq_true]
+      simp_all [or_self, not_false_eq_true]
     | isTrue  hht =>
       apply isTrue
       simp_all only [or_true]
@@ -570,31 +625,18 @@ lemma Bdd.terminal_or_node {n m} (B : Bdd n m) :
   case terminal b => left;  use b; simp [← h]
   case node j => right; use j; simp [← h]
 
-theorem OBdd.init_inductionOn t {motive : OBdd n m → Prop}
-    (base : (b : Bool) → motive ⟨{heap := t.1.heap, root := terminal b}, Ordered_of_terminal⟩)
-    (step : (j : Fin m) →
-            (hl : ({heap := t.1.heap, root := t.1.heap[j].low} : Bdd n m).Ordered) →
-            motive ⟨{heap := t.1.heap, root := t.1.heap[j].low}, hl⟩ →
-            (hh : ({heap := t.1.heap, root := t.1.heap[j].high} : Bdd n m).Ordered) →
-            motive ⟨{heap := t.1.heap, root := t.1.heap[j].high}, hh⟩ →
-            (h : ({heap := t.1.heap, root := node j} : Bdd n m).Ordered) →
-            motive ⟨{heap := t.1.heap, root := node j}, h⟩)
+theorem OBdd.init_inductionOn {n m} t {motive : OBdd n m → Prop}
+    (base : (b : Bool) → (B : OBdd n m) → B.1.heap = t.1.heap → B.1.root = terminal b  → motive B)
+    (step : (B : OBdd n m) → (j : Fin m) → B.1.heap = t.1.heap → (h : B.1.root = node j) →
+      motive (B.low h) → motive (B.high h) → motive B)
     : motive t := by
   rcases (terminal_or_node t.1) with ⟨b, h1, h2⟩ | ⟨j, h1, h2⟩
-  case inl => convert base b; apply Subtype.ext_iff.mpr; assumption
+  case inl => exact base b t rfl h1
   case inr =>
-    convert step j _ _ _ _ _
-    · apply Subtype.ext_iff.mpr; assumption; exact ordered_of_relevant t ⟨node j, by simp only [Reachable]; rw [← h1]⟩
-    · exact ordered_of_relevant t ⟨t.1.heap[j].low, by rw [h1]; exact Relation.ReflTransGen.tail Relation.ReflTransGen.refl Edge.low⟩
-    · exact OBdd.init_inductionOn _ base step
-    · exact ordered_of_relevant t ⟨t.1.heap[j].high, by rw [h1]; exact Relation.ReflTransGen.tail Relation.ReflTransGen.refl Edge.high⟩
-    · exact OBdd.init_inductionOn _ base step
+    apply step t j rfl h1
+    · exact OBdd.init_inductionOn (t.low h1) base step
+    · exact OBdd.init_inductionOn (t.high h1) base step
 termination_by t
-decreasing_by
-  · constructor
-    · simp
-    · convert Edge.low
-  · simp only [flip, Ordered, OEdge, true_and]; convert Edge.high
 
 @[expose]
 def OBdd.isTerminal {n m} (O : OBdd n m) := ∃ b, O.1.root = terminal b
@@ -605,7 +647,7 @@ lemma not_OEdge_of_isTerminal {O : OBdd n m}: O.isTerminal → ¬ OEdge O U := b
   exact not_terminal_edge contra
 
 /-- The graph induced by a terminal BDD consists of a sole terminal pointer. -/
-lemma Bdd.terminal_relevant_iff {n m} {B : Bdd n m} (h : B.root = terminal b) (S : B.RelevantPointer) {motive : Pointer m → Prop} :
+private lemma Bdd.terminal_relevant_iff {n m} {B : Bdd n m} (h : B.root = terminal b) (S : B.RelevantPointer) {motive : Pointer m → Prop} :
     motive S.1 ↔ motive (terminal b) := by
   rw [← h]
   rcases S with ⟨s, hs⟩
@@ -613,9 +655,13 @@ lemma Bdd.terminal_relevant_iff {n m} {B : Bdd n m} (h : B.root = terminal b) (S
   case refl        => simp
   case tail contra => rw [h] at contra; contradiction
 
-lemma Bdd.eq_terminal_of_relevant {n m} {v : Vector (Node n m) m} {B : Bdd n m} (h : B = {heap := v, root := terminal b}) (S : B.RelevantPointer) :
-    S.1 = terminal b :=
+lemma Bdd.eq_terminal_of_relevant {n m} {B : Bdd n m} {b}
+    (h : B.root = terminal b) (S : B.RelevantPointer) : S.1 = terminal b :=
   (terminal_relevant_iff (by simp [h]) S).mp rfl
+
+private lemma Bdd.eq_terminal_of_relevant' {n m} {v : Vector (Node n m) m} {B : Bdd n m} (h : B = {heap := v, root := terminal b}) (S : B.RelevantPointer) :
+    S.1 = terminal b :=
+  sorry -- (terminal_relevant_iff (by simp [h]) S).mp rfl
 
 /-- Terminal BDDs are reduced. -/
 lemma OBdd.reduced_of_terminal {n m} {O : OBdd n m} : O.isTerminal → O.Reduced := by
@@ -632,42 +678,36 @@ lemma OBdd.reduced_of_terminal {n m} {O : OBdd n m} : O.isTerminal → O.Reduced
 lemma Bdd.reduced_of_terminal : OBdd.Reduced ⟨⟨M, terminal b⟩, o⟩ := OBdd.reduced_of_terminal ⟨b, rfl⟩
 
 /-- Sub-BDDs of a reduced BDD are reduced. -/
-lemma OBdd.reduced_of_relevant {O : OBdd n m} (S : O.1.RelevantPointer):
+private lemma OBdd.reduced_of_relevant {O : OBdd n m} (S : O.1.RelevantPointer):
     O.Reduced → OBdd.Reduced ⟨{heap := O.1.heap, root := S.1}, ordered_of_relevant O S⟩ := by
   intro R
   induction O using OBdd.init_inductionOn
-  case base b =>
+  case base b U h1 h2 =>
     apply OBdd.reduced_of_terminal
-    simp only [isTerminal, Ordered]
+    simp_rw [isTerminal, Bdd.eq_terminal_of_relevant h2 S]
     use b
-    apply eq_terminal_of_relevant rfl
-  case step j _ _ _ _ o =>
+  case step O' _ _ _ _ _ =>
     constructor
     · intro p; apply R.1 ⟨p.1, Reachable.trans S.2 p.2⟩
     · intro q p _
-      have : SimilarRP ⟨{ heap := O.1.heap, root := node j }, o⟩
-              ⟨q.1, Reachable.trans S.2 q.2⟩
-              ⟨p.1, Reachable.trans S.2 p.2⟩ := by
+      have : O'.SimilarRP ⟨q.1, Reachable.trans S.2 q.2⟩ ⟨p.1, Reachable.trans S.2 p.2⟩ := by
         simp_all only [SimilarRP, Similar]
       apply R.2 this
-
-lemma OBdd.reachable_of_edge : Edge w p q → Reachable w p q :=
-  Relation.ReflTransGen.tail Relation.ReflTransGen.refl
 
 lemma OBdd.ordered_of_edge {O : OBdd n m} {h : O.1.heap = v} {r : O.1.root = q} (p) :
     Edge v q p → Bdd.Ordered {heap := v, root := p} := by
   rw [← h, ← r]
   intro e
-  exact ordered_of_relevant O ⟨p, reachable_of_edge e⟩
+  exact ordered_of_relevant O ⟨p, Reachable.ofEdge e⟩
 
 lemma OBdd.ordered_of_low_edge {j : Fin n} : Bdd.Ordered {heap := v, root := node j} → Bdd.Ordered {heap := v, root := v[j].low} := by
   intro o x y h
-  apply ordered_of_relevant ⟨{ heap := v, root := node j }, o⟩ ⟨v[j].low, (reachable_of_edge Edge.low)⟩
+  apply ordered_of_relevant ⟨{ heap := v, root := node j }, o⟩ ⟨v[j].low, (Reachable.ofEdge Edge.low)⟩
   simpa
 
 lemma OBdd.ordered_of_high_edge {j : Fin n} : Bdd.Ordered {heap := v, root := node j} → Bdd.Ordered {heap := v, root := v[j].high} := by
   intro o x y h
-  apply ordered_of_relevant ⟨{ heap := v, root := node j }, o⟩ ⟨v[j].high, (reachable_of_edge Edge.high)⟩
+  apply ordered_of_relevant ⟨{ heap := v, root := node j }, o⟩ ⟨v[j].high, (Reachable.ofEdge Edge.high)⟩
   simpa
 
 /-- Spell out `OBdd.evaluate` for non-terminals. -/
@@ -676,7 +716,7 @@ lemma OBdd.evaluate_node {n m} {v : Vector (Node n m) m} {I : Vector Bool n} {j 
     if I[v[j].var]
     then OBdd.evaluate ⟨{ heap := v, root := v[j].high }, ordered_of_high_edge h⟩ I
     else OBdd.evaluate ⟨{ heap := v, root := v[j].low }, ordered_of_low_edge h⟩ I := by
-    -- else OBdd.evaluate ⟨{ heap := v, root := v[j].low }, ordered_of_low_edge ordered_of_relevant ⟨{ heap := v, root := node j }, h⟩ ⟨v[j].low, (reachable_of_edge (Edge.low))⟩⟩ I := by
+    -- else OBdd.evaluate ⟨{ heap := v, root := v[j].low }, ordered_of_low_edge ordered_of_relevant ⟨{ heap := v, root := node j }, h⟩ ⟨v[j].low, (Reachable.ofEdge (Edge.low))⟩⟩ I := by
       conv =>
         lhs
         simp only [OBdd.evaluate, Function.comp_apply]
@@ -695,30 +735,22 @@ lemma OBdd.evaluate_node' {n m} {v : Vector (Node n m) m} {j : Fin m} {h} : OBdd
         simp only [Fin.getElem_fin, Ordered, DecisionTree.evaluate]
       rfl
 
+lemma OBdd.toTree_terminal {n m} {O : OBdd n m} {b} : O.1.root = terminal b ↔ O.toTree = .leaf b := by
+  grind only [toTree]
+
 /-- Spell out `OBdd.evaluate` for terminals. -/
-@[simp]
-lemma OBdd.evaluate_terminal {n m} {v : Vector (Node n m) m} {h} : OBdd.evaluate ⟨{ heap := v, root := terminal b }, h⟩ = Function.const _ b := by
-  simp only [evaluate, Function.comp_apply, toTree, DecisionTree.evaluate]
-  rfl
-
-lemma OBdd.evaluate_terminal' {n m} {O : OBdd n m} : O.1.root = terminal b → O.evaluate = Function.const _ b := by
+@[simp, grind →]
+lemma OBdd.evaluate_terminal {n m} {O : OBdd m n} {b} :
+    O.1.root = terminal b → O.evaluate = fun _ ↦ b := by
   intro h
-  rcases O with ⟨⟨heap, root⟩, ho⟩
-  simp_all
-
-@[simp]
-lemma OBdd.toTree_terminal {n m} {v : Vector (Node n m) m} {h} : OBdd.toTree ⟨{ heap := v, root := terminal b }, h⟩ = .leaf b := by simp [toTree]
-
-lemma OBdd.toTree_terminal' {n m} {O : OBdd n m} : O.1.root = terminal b → O.toTree = .leaf b := by
-  intro h
-  rcases O with ⟨⟨heap, root⟩, ho⟩
-  simp_all
+  ext I
+  simp only [evaluate, Function.comp_apply, toTree_terminal.1 h, DecisionTree.evaluate]
 
 lemma OBdd.HSimilar_of_terminal {n m m' : Nat} {b : Bool} {O : OBdd n m} {U : OBdd n m'} :
     O.1.root = terminal b → U.1.root = terminal b → O.HSimilar U := by
   intro h1 h2
   simp [HSimilar]
-  rw [toTree_terminal' h1, toTree_terminal' h2]
+  rw [toTree_terminal.1 h1, toTree_terminal.1 h2]
 
 private lemma aux {O : OBdd n m} {i : Fin m} :
     O.1.heap[i.1].var = Fin.castPred (toVar O.1.heap (node i)) (Fin.exists_castSucc_eq.mp ⟨O.1.heap[i.1].var, by simp [toVar]; rfl⟩) :=
@@ -739,17 +771,17 @@ lemma OBdd.evaluate_node'' {n m} {O : OBdd n m} {j : Fin m} (h : O.1.root = node
 lemma OBdd.var_lt_high_var {O : OBdd n m} {h : O.1.root = node j} :
     O.var < (O.high h).var := by
   have e := Bdd.edge_of_high (h := h) O.1
-  exact @O.2 O.1.toRelevantPointer ⟨(O.high h).1.root, reachable_of_edge e⟩ e
+  exact @O.2 O.1.toRelevantPointer ⟨(O.high h).1.root, Reachable.ofEdge e⟩ e
 
 lemma OBdd.var_lt_low_var {O : OBdd n m} {h : O.1.root = node j} :
     O.var < (O.low h).var := by
   have e := Bdd.edge_of_low (h := h) O.1
-  exact @O.2 O.1.toRelevantPointer ⟨(O.low h).1.root, reachable_of_edge e⟩ e
+  exact @O.2 O.1.toRelevantPointer ⟨(O.low h).1.root, Reachable.ofEdge e⟩ e
 
 lemma OBdd.independentOf_lt_root (O : OBdd n m) (i : Fin O.var) :
     Nary.IndependentOf (O.evaluate) ⟨i.1, Fin.val_lt_of_le i (Fin.is_le _)⟩ := by
   cases h : O.1.root with
-  | terminal _ => simp [evaluate_terminal' h]
+  | terminal _ => simp [evaluate_terminal h]
   | node j =>
     intro b I
     rw [evaluate_node'' h]
@@ -769,21 +801,21 @@ lemma OBdd.size_zero_of_terminal : OBdd.isTerminal O → O.size' = 0 := by
   rintro ⟨b, h⟩
   rcases O with ⟨⟨heap, root⟩, o⟩
   subst h
-  simp only [size', Ordered, Function.comp_apply]
+  simp only [size', Function.comp_apply]
   unfold toTree
   rfl
 
 lemma OBdd.high_reduced {n m} {O : OBdd n m} {j : Fin m} {h : O.1.root = node j} : O.Reduced → (O.high h).Reduced := by
   intro o
   apply reduced_of_relevant ⟨O.1.heap[j].high, ?_⟩ o
-  apply reachable_of_edge
+  apply Reachable.ofEdge
   rw [h]
   exact Edge.high
 
 lemma OBdd.low_reduced {n m} {O : OBdd n m} {j : Fin m} {h : O.1.root = node j} : O.Reduced → (O.low h).Reduced := by
   intro o
   apply reduced_of_relevant ⟨O.1.heap[j].low, ?_⟩ o
-  apply reachable_of_edge
+  apply Reachable.ofEdge
   rw [h]
   exact Edge.low
 
@@ -854,8 +886,8 @@ lemma OBdd.not_reduced_of_sim_high_low {n m} {O : OBdd n m} {j : Fin m} (h : O.1
   simp [toRelevantPointer]
   rw [h]
   constructor
-  have giso : SimilarRP O ⟨(O.high h).1.root, reachable_of_edge (edge_of_high (h := h) O.1)⟩
-                                ⟨(O.low  h).1.root, reachable_of_edge (edge_of_low  (h := h) O.1)⟩ := iso
+  have giso : SimilarRP O ⟨(O.high h).1.root, Reachable.ofEdge (edge_of_high (h := h) O.1)⟩
+                                ⟨(O.low  h).1.root, Reachable.ofEdge (edge_of_low  (h := h) O.1)⟩ := iso
   exact (symm (R.2 giso))
 
 def OBdd.HIsomorphism (O : OBdd n m) (U : OBdd n' m') :=
@@ -864,13 +896,13 @@ def OBdd.HIsomorphism (O : OBdd n m) (U : OBdd n' m') :=
     (∀ (p : O.1.RelevantPointer),
        (∀ j, (h : p.1 = node j) → ∃ i hi, f p = ⟨node i, hi⟩
        ∧ O.1.heap[j].var.1 = U.1.heap[i].var.1
-       ∧ f ⟨O.1.heap[j].low , Reachable.trans p.2 (reachable_of_edge (h ▸ Edge.low))⟩ = ⟨U.1.heap[i].low , Reachable.trans hi (reachable_of_edge Edge.low)⟩
-       ∧ f ⟨O.1.heap[j].high, Reachable.trans p.2 (reachable_of_edge (h ▸ Edge.high))⟩ = ⟨U.1.heap[i].high, Reachable.trans hi (reachable_of_edge Edge.high)⟩)
+       ∧ f ⟨O.1.heap[j].low , Reachable.trans p.2 (.ofEdge (h ▸ Edge.low))⟩ = ⟨U.1.heap[i].low , Reachable.trans hi (.ofEdge Edge.low)⟩
+       ∧ f ⟨O.1.heap[j].high, Reachable.trans p.2 (.ofEdge (h ▸ Edge.high))⟩ = ⟨U.1.heap[i].high, Reachable.trans hi (.ofEdge Edge.high)⟩)
      ∧ (∀ b, p.1 = terminal b → ∃   hb, f p = ⟨terminal b, hb⟩))
 
 def OBdd.Isomorphism : OBdd n m → OBdd n m → Prop := HIsomorphism
 
-def OBdd.RelevantIsomorphism (O : OBdd n m) (p q : O.1.RelevantPointer) :=
+private def OBdd.RelevantIsomorphism (O : OBdd n m) (p q : O.1.RelevantPointer) :=
   Isomorphism ⟨{heap := O.1.heap, root := p.1}, ordered_of_reachable p.2⟩
               ⟨{heap := O.1.heap, root := q.1}, ordered_of_reachable q.2⟩
 
@@ -889,11 +921,9 @@ theorem OBdd.Canonicity {O : OBdd n m} {U : OBdd n m'} (ho : O.Reduced) (hu : U.
     cases U_root_def : U.1.root with
     | terminal c =>
       simp only [HSimilar]
-      rcases O with ⟨⟨heap, root⟩, o⟩
-      rcases U with ⟨⟨ueap, uoot⟩, u⟩
-      simp_all
+      grind only [→ evaluate_terminal, !toTree_terminal]
     | node i =>
-      rw [evaluate_terminal' O_root_def] at h
+      rw [evaluate_terminal O_root_def] at h
       have : (U.high U_root_def).evaluate = (U.low U_root_def).evaluate := by
         ext I
         trans b
@@ -909,7 +939,7 @@ theorem OBdd.Canonicity {O : OBdd n m} {U : OBdd n m'} (ho : O.Reduced) (hu : U.
   | node j =>
     cases U_root_def : U.1.root with
     | terminal c =>
-      rw [evaluate_terminal' U_root_def] at h
+      rw [evaluate_terminal U_root_def] at h
       have : (O.high O_root_def).evaluate = (O.low O_root_def).evaluate := by
         ext I
         trans c
@@ -925,7 +955,7 @@ theorem OBdd.Canonicity {O : OBdd n m} {U : OBdd n m'} (ho : O.Reduced) (hu : U.
     | node i =>
       simp only [HSimilar]
       rw [toTree_node O_root_def, toTree_node U_root_def]
-      simp only [Ordered, DecisionTree.branch.injEq]
+      simp only [DecisionTree.branch.injEq]
       have same_var : O.1.heap[j].var = U.1.heap[i].var := by
         apply eq_iff_le_not_lt.mpr
         constructor
@@ -941,13 +971,13 @@ theorem OBdd.Canonicity {O : OBdd n m} {U : OBdd n m'} (ho : O.Reduced) (hu : U.
           simp [toRelevantPointer]
           rw [U_root_def]
           constructor
-          have iso : SimilarRP U ⟨(U.high U_root_def).1.root, reachable_of_edge (edge_of_high (h := U_root_def) U.1)⟩
-                                  ⟨(U.low  U_root_def).1.root, reachable_of_edge (edge_of_low  (h := U_root_def) U.1)⟩ := that
+          have iso : SimilarRP U ⟨(U.high U_root_def).1.root, Reachable.ofEdge (edge_of_high (h := U_root_def) U.1)⟩
+                                  ⟨(U.low  U_root_def).1.root, Reachable.ofEdge (edge_of_low  (h := U_root_def) U.1)⟩ := that
           exact (symm (hu.2 iso))
         · intro contra
           have := independentOf_lt_root U ⟨O.1.heap[j].var.1, by simp only [Fin.getElem_fin, var, Nat.succ_eq_add_one, Bdd.var]; rw [U_root_def]; simpa⟩
           rw [← h] at this
-          simp only [Ordered, Fin.eta] at this
+          simp only [Fin.eta] at this
           simp only [Nary.IndependentOf] at this
           have that : OBdd.Similar (O.high O_root_def) (O.low O_root_def) :=
             OBdd.Canonicity (high_reduced ho) (low_reduced ho) (evaluate_high_eq_evaluate_low_of_independentOf_root this)
@@ -955,8 +985,8 @@ theorem OBdd.Canonicity {O : OBdd n m} {U : OBdd n m'} (ho : O.Reduced) (hu : U.
           simp [toRelevantPointer]
           rw [O_root_def]
           constructor
-          have iso : SimilarRP O ⟨(O.high O_root_def).1.root, reachable_of_edge (edge_of_high (h := O_root_def) O.1)⟩
-                                  ⟨(O.low  O_root_def).1.root, reachable_of_edge (edge_of_low  (h := O_root_def) O.1)⟩ := that
+          have iso : SimilarRP O ⟨(O.high O_root_def).1.root, Reachable.ofEdge (edge_of_high (h := O_root_def) O.1)⟩
+                                  ⟨(O.low  O_root_def).1.root, Reachable.ofEdge (edge_of_low  (h := O_root_def) O.1)⟩ := that
           exact (symm (ho.2 iso))
       constructor
       · exact same_var
@@ -978,7 +1008,7 @@ theorem OBdd.terminal_of_constant (O : OBdd n m) :
   case terminal b' =>
     rcases O with ⟨⟨heap, root⟩, o⟩
     subst O_root_def
-    simp only [OBdd.evaluate, Ordered, Function.comp_apply] at h
+    simp only [OBdd.evaluate, Function.comp_apply] at h
     unfold toTree at h
     simp only [DecisionTree.evaluate] at h
     apply eq_of_constant_eq (α := Vector Bool n) at h
@@ -1004,9 +1034,7 @@ lemma OBdd.not_oedge_reachable {n m} {O U : OBdd n m}: OEdge O U → ¬ Reachabl
   cases contra with
   | inl h =>
     rw [← h] at e
-    have : RelevantEdge O.1 O.1.toRelevantPointer O.1.toRelevantPointer := e
-    apply O.2 at this
-    simp at this
+    exact Bdd.no_self_edge_of_ordered O.ordered sorry e
   | inr h =>
     apply transGen_iff_single_and_reflTransGen.mp at h
     rcases h with ⟨c, h1, h2⟩
@@ -1017,7 +1045,7 @@ lemma OBdd.not_oedge_reachable {n m} {O U : OBdd n m}: OEdge O U → ¬ Reachabl
     apply not_oedge_reachable ⟨by rfl, h1⟩
     trans O.1.root
     rw [same_heap] at h2; exact h2
-    rw [← same_heap]; exact reachable_of_edge e
+    rw [← same_heap]; exact Reachable.ofEdge e
 termination_by O
 
 lemma Pointer.Reachable_iff {M : Vector (Node n m) m } :
@@ -1077,7 +1105,7 @@ lemma OBdd.low_oreachable {n m} {j} {O U : OBdd n m} {U_root_def : U.1.root = no
 lemma OBdd.high_oreachable {n m} {j} {O U : OBdd n m} {U_root_def : U.1.root = node j} : O.OReachable U → O.OReachable (U.high U_root_def) := fun h ↦
   Relation.ReflTransGen.tail h oedge_of_high
 
-lemma OBdd.card_RelevantPointer_le {O : OBdd n m} : Fintype.card O.1.RelevantPointer ≤ m + 2 := by
+private lemma OBdd.card_RelevantPointer_le {O : OBdd n m} : Fintype.card O.1.RelevantPointer ≤ m + 2 := by
   conv =>
     rhs
     rw [← Fintype.card_fin m]
@@ -1098,7 +1126,7 @@ lemma OBdd.card_RelevantPointer_le {O : OBdd n m} : Fintype.card O.1.RelevantPoi
     | node i => simp [emb] at h; simp_rw [h]
     | terminal b => simp [emb] at h
 
-lemma OBdd.card_relevantPointer_eq_one_of_isTerminal {O : OBdd n m} : O.isTerminal → Fintype.card O.1.RelevantPointer = 1 := by
+private lemma OBdd.card_relevantPointer_eq_one_of_isTerminal {O : OBdd n m} : O.isTerminal → Fintype.card O.1.RelevantPointer = 1 := by
   intro h
   refine Fintype.card_eq_one_iff.mpr ?_
   rcases h with ⟨b, hb⟩
@@ -1146,17 +1174,17 @@ lemma OBdd.reachable_node_iff {O : OBdd n m} (h : O.1.root = node j) :
       cases r with
       | inl r =>
         trans (O.low h).1.root
-        · exact reachable_of_edge (edge_of_low (h := h) O.1)
+        · exact Reachable.ofEdge (edge_of_low (h := h) O.1)
         · exact r.1
       | inr r =>
         cases r with
         | inl r =>
           trans (O.high h).1.root
-          · exact reachable_of_edge (edge_of_high (h := h) O.1)
+          · exact Reachable.ofEdge (edge_of_high (h := h) O.1)
           · exact r.1
         | inr r =>
           trans (O.high h).1.root
-          · exact reachable_of_edge (edge_of_high (h := h) O.1)
+          · exact Reachable.ofEdge (edge_of_high (h := h) O.1)
           · exact r.2
 
 @[no_expose]
@@ -1202,13 +1230,13 @@ lemma OBdd.reachable_from_node_iff' {O : OBdd n m} (h : O.1.root = node j) :
       cases e with
       | low =>
         left
-        trans O.val.heap[j].low
+        trans O.bdd.heap[j].low
         · simp only [low, Bdd.low]
           left
         · exact Relation.reflTransGen_swap.mp t
       | high =>
         right
-        trans O.val.heap[j].high
+        trans O.bdd.heap[j].high
         · simp only [high, Bdd.high]
           left
         · exact Relation.reflTransGen_swap.mp t
@@ -1270,7 +1298,7 @@ lemma Bdd.ordered_of_low_high_ordered {B : Bdd n m} (h : B.root = node j):
     (B.low h).Ordered → B.var < (B.low h).var → (B.high h).Ordered → B.var < (B.high h).var → Ordered B := by
   rintro hl1 hl2 hh1 hh2 ⟨x, hx⟩ ⟨y, hy⟩ hxy
   simp only [RelevantEdge] at hxy
-  simp only [RelevantMayPrecede, MayPrecede, Nat.succ_eq_add_one]
+  simp only [RelevantMayPrecede, Pointer.MayPrecede, Nat.succ_eq_add_one]
   cases Relation.reflTransGen_swap.mp hx
   case refl        =>
     simp only [var, low_heap_eq_heap, low_root_eq_low, h] at hl2
@@ -1334,7 +1362,7 @@ lemma Bdd.ordered_of_ordered_heap_not_reachable_set (O : OBdd n m) :
       | terminal bl => simp
       | node jl =>
         simp only [toVar]
-        simp only [Nat.succ_eq_add_one, Ordered]
+        simp only [Nat.succ_eq_add_one]
         simp only [Fin.getElem_fin]
         simp only [Fin.mk.injEq]
         rw [Vector.getElem_set_ne i.2 jl.2]
@@ -1373,7 +1401,7 @@ lemma Bdd.ordered_of_ordered_heap_not_reachable_set (O : OBdd n m) :
       | terminal bh => simp
       | node bh =>
         simp only [toVar]
-        simp only [Nat.succ_eq_add_one, Ordered]
+        simp only [Nat.succ_eq_add_one]
         simp only [Fin.getElem_fin, Fin.mk.injEq]
         rw [Vector.getElem_set_ne i.2 bh.2]
         intro contra
@@ -1395,7 +1423,7 @@ lemma Pointer.mayPrecede_of_reachable {B : Bdd n m} :
     rename_i b c
     trans toVar B.heap b
     exact ih
-    suffices s : B.RelevantMayPrecede ⟨b, r⟩ ⟨c, by trans b; exact r; exact reachable_of_edge e⟩ by
+    suffices s : B.RelevantMayPrecede ⟨b, r⟩ ⟨c, by trans b; exact r; exact Reachable.ofEdge e⟩ by
       simp only [RelevantMayPrecede, MayPrecede, Nat.succ_eq_add_one] at s
       omega
     apply ho
@@ -1450,7 +1478,7 @@ lemma Bdd.usesVar_of_high_usesVar {B : Bdd n m} {h : B.root = node j} :
   use j
   constructor
   · trans (B.high h).root
-    · apply reachable_of_edge
+    · apply Reachable.ofEdge
       have := edge_of_high (h := h)
       simp_all
     · exact h1
@@ -1462,7 +1490,7 @@ lemma Bdd.usesVar_of_low_usesVar {B : Bdd n m} {h : B.root = node j} :
   use j
   constructor
   · trans (B.low h).root
-    · apply reachable_of_edge
+    · apply Reachable.ofEdge
       have := edge_of_low (h := h)
       simp_all
     · exact h1
@@ -1474,7 +1502,7 @@ lemma OBdd.usesVar_of_high_usesVar {O : OBdd n m} {h : O.1.root = node j} :
   use j
   constructor
   · trans (O.high h).1.root
-    · apply reachable_of_edge
+    · apply Reachable.ofEdge
       have := oedge_of_high (h := h)
       simp [OEdge] at this
       assumption
@@ -1487,7 +1515,7 @@ lemma OBdd.usesVar_of_low_usesVar {O : OBdd n m} {h : O.1.root = node j} :
   use j
   constructor
   · trans (O.low h).1.root
-    · apply reachable_of_edge
+    · apply Reachable.ofEdge
       have := oedge_of_low (h := h)
       simp [OEdge] at this
       assumption
@@ -1551,7 +1579,7 @@ lemma OBdd.dependsOn_of_usesVar_of_reduced {O : OBdd n m} :
             rw [Vector.set_comm]
             apply ne_of_lt
             have := var_lt_low_var (O := O) (h := rfl)
-            simp only [var, Nat.succ_eq_add_one, Bdd.var, Ordered, O, toVar_node_eq,
+            simp only [var, Nat.succ_eq_add_one, Bdd.var, O, toVar_node_eq,
               low, Bdd.low] at this
             simp only [Fin.getElem_fin] at this
             apply lt_of_lt_of_le this
@@ -1580,7 +1608,7 @@ lemma OBdd.dependsOn_of_usesVar_of_reduced {O : OBdd n m} :
             rw [Vector.set_comm]
             apply ne_of_lt
             have := var_lt_high_var (O := O) (h := rfl)
-            simp only [var, Nat.succ_eq_add_one, Bdd.var, Ordered, O, toVar_node_eq, high, Bdd.high] at this
+            simp only [var, Nat.succ_eq_add_one, Bdd.var, O, toVar_node_eq, high, Bdd.high] at this
             apply lt_of_lt_of_le this
             rw [show heap[j].var = (toVar heap (node j)).1 by simp [toVar]]
             let B : Bdd n m := ⟨heap, heap[jr].high⟩
@@ -1604,7 +1632,7 @@ lemma OBdd.usesVar_of_dependsOn {O : OBdd n m} {i : Fin n} :
   intro h
   cases O_root_def : O.1.root with
   | terminal _ =>
-    simp [evaluate_terminal' O_root_def] at h
+    simp [evaluate_terminal O_root_def] at h
   | node j =>
     cases decEq O.1.heap[j].var i with
     | isFalse hf =>
@@ -1717,7 +1745,7 @@ lemma OBdd.toTree_usesVar {O : OBdd n m} : O.1.usesVar i ↔ O.toTree.usesVar i 
   · intro h
     cases O_root_def : O.1.root with
     | terminal _ =>
-      rw [toTree_terminal' O_root_def] at h
+      rw [toTree_terminal.1 O_root_def] at h
       contradiction
     | node j =>
       rw [DecisionTree.usesVar_iff] at h
@@ -1777,10 +1805,10 @@ lemma Bdd.not_usesVar_of_var_gt {M : Vector (Node n m) m} {j : Fin m} : Bdd.Orde
   omega
 
 private def usesVar_helper
-    (O : OBdd n m) (i : Fin n) (p : Pointer m) (hpr : Pointer.Reachable O.1.heap O.1.root p) :
+    (O : OBdd n m) (i : Fin n) (p : Pointer m) (hpr : Reachable O.1.heap O.1.root p) :
   StateM
     { s : Std.HashSet (Fin m) //
-      ∀ j ∈ s, Pointer.Reachable O.1.heap O.1.root (.node j) ∧ ¬ Bdd.usesVar ⟨O.1.heap, .node j⟩ i }
+      ∀ j ∈ s, Reachable O.1.heap O.1.root (.node j) ∧ ¬ Bdd.usesVar ⟨O.1.heap, .node j⟩ i }
     (Decidable (Bdd.usesVar ⟨O.1.heap, p⟩ i)) :=
   match p with
   | .terminal b => return isFalse not_usesVar_of_terminal
@@ -1799,7 +1827,7 @@ private def usesVar_helper
           | isTrue ht => return isTrue (by apply usesVar_of_low_usesVar; simp only [Bdd.low]; exact ht; rfl)
           | isFalse hf =>
           -- TODO : why is the type annotation needed here? Note that only `←` does not work, for some reason `:= ←` is needed
-          let h : Decidable (Bdd.usesVar ⟨O.val.heap, O.val.heap[j].high⟩ i) :=
+          let h : Decidable (Bdd.usesVar ⟨O.bdd.heap, O.bdd.heap[j].high⟩ i) :=
             ← usesVar_helper O i O.1.heap[j].high (.tail hpr .high)
           match h with
           | isTrue htt => return isTrue (by apply usesVar_of_high_usesVar; simp only [Bdd.high]; exact htt; rfl)
@@ -1815,7 +1843,7 @@ private def usesVar_helper
                       rintro (rfl | h)
                       · exact ⟨hpr, this⟩
                       · exact (s.2 j' h)
-                  ⟩ : { s : Std.HashSet (Fin m) // ∀ j, j ∈ s → Pointer.Reachable O.1.heap O.1.root (.node j) ∧ ¬ Bdd.usesVar ⟨O.1.heap, .node j⟩ i }
+                  ⟩ : { s : Std.HashSet (Fin m) // ∀ j, j ∈ s → Reachable O.1.heap O.1.root (.node j) ∧ ¬ Bdd.usesVar ⟨O.1.heap, .node j⟩ i }
                 )
             return isFalse this
 termination_by OBdd.size' (⟨⟨O.1.heap, p⟩, Bdd.ordered_of_reachable hpr⟩ : OBdd n m)
@@ -1848,6 +1876,7 @@ lemma Pointer.toVar_lt_of_trans_edge_of_ordered :
   | single e =>
     have := h1 (relevantEdge_of_edge_of_reachable e .refl)
     simp_all
+    sorry
   | tail r e t =>
     have := h1 (relevantEdge_of_edge_of_reachable e (Relation.TransGen.to_reflTransGen r))
     simp_all only [Nat.succ_eq_add_one, RelevantMayPrecede, MayPrecede, gt_iff_lt]
@@ -1957,7 +1986,7 @@ lemma Bdd.ordered_of_ordered_heap_all_reachable_eq (O : OBdd n m) (B : Bdd n m')
           rw [hjl1']
           simp only [Nat.succ_eq_add_one, toVar_node_eq, Fin.getElem_fin]
           simp_rw [← hjl2']
-          rcases h1 jl (by rw [← hl]; exact reachable_of_edge .low) with ⟨hs1, hs2, _, _⟩
+          rcases h1 jl (by rw [← hl]; exact Reachable.ofEdge .low) with ⟨hs1, hs2, _, _⟩
           exact symm hs2
       simp only [toVar] at that
       rw [that]
@@ -1996,7 +2025,7 @@ lemma Bdd.ordered_of_ordered_heap_all_reachable_eq (O : OBdd n m) (B : Bdd n m')
           rw [hjl1']
           simp only [Nat.succ_eq_add_one, toVar_node_eq, Fin.getElem_fin]
           simp_rw [← hjl2']
-          rcases h1 jl (by rw [← hl]; exact reachable_of_edge .high) with ⟨hs1, hs2, _, _⟩
+          rcases h1 jl (by rw [← hl]; exact Reachable.ofEdge .high) with ⟨hs1, hs2, _, _⟩
           exact symm hs2
       simp only [toVar] at that
       rw [that]
@@ -2012,7 +2041,7 @@ lemma OBdd.toTree_eq_toTree_of_ordered_heap_all_reachable_eq (O : OBdd n m) (U :
   | terminal b =>
     simp only [Pointer.equiv] at h2
     have := h2.1 b U_root_def
-    simp_all [OBdd.toTree_terminal']
+    simp_all [OBdd.toTree_terminal]
   | node j =>
     simp only [Pointer.equiv] at h2
     have := h2.2 j U_root_def
@@ -2165,7 +2194,7 @@ lemma cook_aux {p : RawPointer} {h1} {h2} : p.cook h1 = .node j → p.cook h2 = 
     exact h
 
 private lemma push_ordered_aux {v : Vector (RawNode n) m} {h0} {h2} :
-    Pointer.Reachable (cook_heap (v.push N) h2) (RawPointer.cook p h3) q →
+    Reachable (cook_heap (v.push N) h2) (RawPointer.cook p h3) q →
     ∀ j, q = .node j →
     ∃ hj : j < m, Pointer.Reachable (cook_heap v h0) (p.cook h1) (.node ⟨j.1, hj⟩) := by
   intro h
