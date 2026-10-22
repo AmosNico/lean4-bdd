@@ -4,7 +4,7 @@ import Bdd.Sat
 
 def parseDimacs (n : Nat) [NeZero n] (lines : Array String) : Std.Sat.CNF (Fin n) :=
   Std.Sat.CNF.mk <| lines.filter (fun l => ¬l.startsWith "p" ∧ ¬l.startsWith "c")
-    |>.map (fun l =>
+    |>.map (fun l => Std.Sat.CNF.Clause.ofLiterals <|
       String.splitOn l.trimAscii.copy " "
       |>.filterMap (fun s =>
         match s.toInt? with
