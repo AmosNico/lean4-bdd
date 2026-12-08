@@ -3,6 +3,11 @@ module
 public import Bdd.Count
 -- Only for Fintype instance for Vector
 public import Bdd.Evaluate
+/-
+Cannot compile inline/specializing declaration `instDecidableSemanticEquiv` as it uses `Lift.olift`
+of module `Bdd.Lift` which must be imported publicly. This limitation may be lifted in the future.
+-/
+public import Bdd.Lift
 public import Bdd.Sim
 public import Bdd.Tactic
 
@@ -12,14 +17,7 @@ import Bdd.Nary
 import Bdd.Reduce
 import Bdd.Relabel
 import Bdd.Restrict
-
-/-
-Cannot compile inline/specializing declaration `instDecidableSemanticEquiv` as it uses `Lift.olift`
-of module `Bdd.Lift` which must be imported publicly. This limitation may be lifted in the future.
--/
-public import Bdd.Lift
 import Bdd.Size
-import Bdd.Count
 
 /-- Abstract BDD type. -/
 public structure BDD where
