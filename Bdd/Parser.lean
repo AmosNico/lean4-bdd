@@ -50,6 +50,10 @@ def String.toFin? (n : ℕ) (s : String) : Option (Fin n) := do
   let i ← s.toNat?
   if h : i < n then some ⟨i, h⟩ else none
 
+def String.Slice.toPos? (s : String.Slice) : Option { n : ℕ // 0 < n } := do
+  let i ← s.toNat?
+  if h : 0 < i then some ⟨i, h⟩ else none
+
 def readNamedVectorFin (h : IO.FS.Handle) (name : String) (n m : ℕ) : IO (Vector (Fin n) m) := do
   let l ←  readNamedLine h name
   let e := IO.userError s!"{name} should be followed by {m} natural numbers smaller then {n}."
@@ -59,6 +63,46 @@ def readNamedVectorFin (h : IO.FS.Handle) (name : String) (n m : ℕ) : IO (Vect
     return ⟨as, h⟩
   else
     throw e
+
+def readNamedLine' (h : IO.FS.Handle) := do
+  let line ← h.getLine
+  let line := line.trimAscii
+  let some pos := line.find? " "
+    | throw <| IO.userError sorry -- s!"{repr name} followed by something" (repr line).pretty
+  return (line.sliceTo pos, (line.sliceFrom pos).trimAsciiStart)
+
+abbrev Header' := Std.HashMap String.Slice String.Slice
+
+def parseHeader' (h : IO.FS.Handle) (header : Header') : IO Header' := do
+  let ⟨name, value⟩ ← readNamedLine' h
+  if name ∈ header then
+    throw sorry
+  else
+    return header.insert name value
+
+structure Header where
+  version : Option String -- ".ver DDDMP-2.0"
+  mode : String -- ".mode A"
+  varinfo : Option ℕ --  ".varinfo 0"
+  nnodes : { n : Nat // 0 < n }
+  nvars : ℕ
+  nsupportvars : ℕ
+  ids : Vector (Fin nvars) nsupportvars
+  permids : Vector (Fin nvars) nsupportvars
+  nroots : ℕ
+  rootids : Vector (Fin nvars) nroots
+
+def parseHeader (h : IO.FS.Handle) : IO Header := do
+  let header' ← parseHeader' h ∅
+  let version := header'[".version".toSlice]?
+  let some mode := header'[".mode".toSlice]?
+    | throw sorry
+  let version := header'[".varinfo".toSlice]?
+  let some nnodes := String.Slice.toPos? <$> header'[".nnodes".toSlice]?
+    | throw sorry
+  let some nvars := header'[".nvars".toSlice]?
+    | throw sorry
+  return ⟨version, mode, varinfo, nnodes, nvars⟩
 
 /--
 The DDDMP library uses a node for representing `⊤`. In contrast, in this bdd library there is
