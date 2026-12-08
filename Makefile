@@ -1,6 +1,6 @@
 BDD_LEAN_FILES := $(shell git ls-files 'Bdd/*.lean')
 
-BASE = https://eshelyaron.com/man/lean4-bdd/Bdd/
+BASE = https://amosnico.github.io/lean4-bdd/Bdd/
 
 dependencies.svg: dependencies.dot
 	dot -Tsvg dependencies.dot > $@
