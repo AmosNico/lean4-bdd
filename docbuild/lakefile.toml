@@ -12,4 +12,4 @@ scope = "leanprover"
 name = "doc-gen4"
 # If you are developing against a release candidate or a stable version `v4.x`, replace `main` below by `v4.x`.
 # If you do not use `main` keep in mind to update this field as you update your Lean version.
-rev = "v4.36.0"
+rev = "3d5648598d9aa8c0251650e980cae4612f67a936" # "v4.36.0"
