@@ -1,0 +1,60 @@
+name: Documentation
+
+# Build the API documentation with doc-gen4 (see `docbuild/`) and publish it on GitHub Pages.
+# Requires Settings → Pages → Build and deployment → Source: "GitHub Actions".
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never cancel a running deployment, but skip intermediate ones.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache doc-gen4 output
+        uses: actions/cache@v4
+        with:
+          path: docbuild/.lake
+          key: docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'docbuild/lean-toolchain') }}-${{ github.sha }}
+          restore-keys: |
+            docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'docbuild/lean-toolchain') }}-
+
+      - name: Fetch Mathlib build cache
+        working-directory: docbuild
+        run: lake exe cache get
+
+      - name: Build documentation
+        working-directory: docbuild
+        run: lake build Bdd:docs
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docbuild/.lake/build/doc
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
