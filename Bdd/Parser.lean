@@ -1,17 +1,11 @@
 module
 
-import Mathlib.Algebra.Group.Nat.Even
-
 public import Bdd.BDD
 import all Bdd.BDD
 import Bdd.Reduce
 
 /-- The errors that can occur while parsing a BDD in the DDDMP format. -/
 inductive ParserError where
-  /-- A line differs from what was expected. -/
-  | unexpectedLine (expected found : String)
-  /-- A header line contains only a keyword, without a value. -/
-  | missingValue (line : String)
   /-- A keyword occurs more than once in the header. -/
   | duplicateKeyword (key : String)
   /-- A mandatory keyword does not occur in the header. -/
@@ -26,6 +20,8 @@ inductive ParserError where
   | unsupportedMode (mode : String)
   /-- The variable order differs from the order of the variable indices. -/
   | unsupportedPermutation
+  /-- The file does not contain exactly one root. -/
+  | unsupportedRoots
   /-- The first node is not the terminal node. -/
   | invalidTerminalNode
   /-- A node line does not have the expected form. -/
@@ -34,16 +30,15 @@ inductive ParserError where
   | invalidNodeId (numNodes : ℕ) (found : String)
   /-- A variable is not a natural number smaller than the number of support variables. -/
   | invalidVariable (numSuppVars : ℕ) (found : String)
-  /-- The file does not contain exactly one root. -/
-  | expectedSingleRoot
+    /-- The file ends while `expected` is still to be read. -/
+  | unexpectedEndOfFile (expected : String)
+  /-- The line after the last node is not `.end`. -/
+  | missingEnd (found : String)
   /-- The BDD is not ordered. -/
   | notOrdered
 
 instance : ToString ParserError where
   toString
-    | .unexpectedLine expected found =>
-      s!"Expected {expected}, but found {found} while parsing the BDD."
-    | .missingValue line => s!"Expected a keyword followed by a value, but found {line.quote}."
     | .duplicateKeyword key => s!"The keyword {key} occurs more than once in the header."
     | .missingKeyword key => s!"The header does not contain the mandatory keyword {key}."
     | .invalidValue key expected found =>
@@ -54,26 +49,21 @@ instance : ToString ParserError where
     | .unsupportedMode mode =>
       s!"Only text mode (.mode A) is supported, but found .mode {mode}."
     | .unsupportedPermutation => "Permutations of variables are currently not supported."
+    | .unsupportedRoots => "Currently only bdds with exactly one root are supported."
     | .invalidTerminalNode => "The first node should represent ⊤, \
-        and the line is expected to be of the form \"1 ⊤ <var> 0 0\""
+        and the line is expected to be of the form \"1 ⊤ 1 0 0\""
     | .invalidNodeLine id =>
-      s!"Expected \"{id} <var-extrainfo> <var-index> <index-high> <index-low>\""
+      s!"Expected \"{id} [<var-extrainfo>] <var-index> <index-high> <index-low>\""
     | .invalidNodeId numNodes found =>
       s!"Expected a non-zero integer between -{numNodes} and {numNodes}, but got {found}."
     | .invalidVariable numSuppVars found =>
       s!"Expected a natural number less than {numSuppVars}, but got {found}."
-    | .expectedSingleRoot => "Expected a single root node."
+    | .unexpectedEndOfFile expected => s!"The file ended unexpectedly, expected {expected}."
+    | .missingEnd found => s!"Expected \".end\" after the last node, but found {found.quote}."
     | .notOrdered => "The given bdd is not ordered"
 
 def throwParserError {α} (e : ParserError) : IO α :=
   throw <| IO.userError <| toString e
-
-def checkLine (h : IO.FS.Handle) (s : String) : IO Unit := do
-  let line ← h.getLine
-  if line.trimAscii == s then
-    return
-  else
-    throwParserError <| .unexpectedLine s.quote line.quote
 
 def String.Slice.toPos? (s : String.Slice) : Option { n : ℕ // 0 < n } := do
   let i ← s.toNat?
@@ -83,6 +73,9 @@ def String.Slice.toFin? (n : ℕ) (s : String.Slice)  : Option (Fin n) := do
   let i ← s.toNat?
   if h : i < n then return ⟨i, h⟩ else none
 
+/--
+A pointer (or node-id) in the DDDMP-file is a non-zero integer between `-numNodes` and `numNodes`.
+-/
 structure DddmpPointer (numNodes : ℕ) where
   val : ℕ
   neZero : val ≠ 0
@@ -101,7 +94,7 @@ def parseDddmpPointer (s : String.Slice) (numNodes : ℕ) :
 
 /--
 The DDDMP format supports complemented edges, but the library does not. The nodes in the
-DDDMP format follow a 0-based numbering, whereas the libray uses a 0-based numbering.
+DDDMP format follow a 1-based numbering, whereas the libray uses a 0-based numbering.
 In addition the DDDMP-format has a node for `⊤`, but the libray does not. Therefore, each
 original non-terminal node `n` is mapped to `2 * (n - 2)` and its negation `-n` is mapped
 to `2 * (n - 2) + 1`.
@@ -117,22 +110,28 @@ def DddmpPointer.toPointer {numNodes} (node : DddmpPointer numNodes) :
 
 abbrev Header' := Std.HashMap String.Slice String.Slice
 
+def Header'.insert? (header : Header') (key value : String.Slice) : IO Header' :=
+  if key ∈ header then
+    throwParserError <| .duplicateKeyword key.copy
+  else
+    return header.insert key value
+
 partial def parseHeader' (h : IO.FS.Handle) (header : Header') : IO Header' := do
   let line ← h.getLine
+  if line.isEmpty then
+    throwParserError <| .unexpectedEndOfFile "the rest of the header and .nodes"
   let line := line.trimAscii
-  match line.find? " " with
-  | some pos =>
-    let name := line.sliceTo pos
-    if name ∈ header then
-      throwParserError <| .duplicateKeyword name.copy
-    else
-      let value := (line.sliceFrom pos).trimAsciiStart
-      parseHeader' h (header.insert name value)
-  | none =>
-    if line == ".nodes" then
-      return header
-    else
-      throwParserError <| .missingValue line.copy
+  if line.startsWith "#" || line.isEmpty then
+    parseHeader' h header
+  else
+    match line.find? Char.isWhitespace with
+    | some pos =>
+        parseHeader' h (← header.insert? (line.sliceTo pos) (line.sliceFrom pos).trimAsciiStart)
+    | none =>
+      if line == ".nodes" then
+        return header
+      else
+        parseHeader' h (← header.insert? line "")
 
 /-- Split a header value into its whitespace-separated words. -/
 def splitWords (s : String.Slice) :=
@@ -157,7 +156,7 @@ def parseNatValue (key : String) (value : String.Slice) : Except ParserError ℕ
   value.toNat?.toExcept <| .invalidValue key "a natural number" value.copy
 
 def parseFinValue n (key : String) (value : String.Slice) : Except ParserError (Fin n) := do
-  (value.toFin? n).toExcept <| .invalidValue key s!"a natural number less then {n}" value.copy
+  (value.toFin? n).toExcept <| .invalidValue key s!"a natural number less than {n}" value.copy
 
 def parsePosValue (key : String) (value : String.Slice) : Except ParserError { n // 0 < n } := do
   value.toPos?.toExcept <| .invalidValue key "a positive number" value.copy
@@ -165,7 +164,7 @@ def parsePosValue (key : String) (value : String.Slice) : Except ParserError { n
 /-- Parse a value consisting of `m` words, each of which is parsed using `parse`. -/
 def parseVector {α} (key : String) (m : ℕ) (parse : String.Slice → Except ParserError α)
     (expected : String) (value : String.Slice) : Except ParserError (Vector α m) := do
-  let .ok as := (splitWords value).toArray.mapM parse
+  let .ok as := splitWords value |>.mapM parse |>.toArray
     | throw <| .invalidValue key expected value.copy
   if h : as.size = m then
     return ⟨as, h⟩
@@ -257,6 +256,8 @@ Currently the information from `.varinfo` is ignored.
 def parseNodeLine (h : IO.FS.Handle) (id : ℕ) :
     IO (String.Slice × String.Slice × String.Slice) := do
   let line ← h.getLine
+  if line.isEmpty then
+    throwParserError <| .unexpectedEndOfFile s!"node {id}"
   let words := (splitWords line).toList
   match words with
   | [id', _, var, high, low]
@@ -270,18 +271,20 @@ def parseNodeLine (h : IO.FS.Handle) (id : ℕ) :
 /--
 The DDDMP library uses a node for representing `⊤`. In contrast, in this bdd library there is
 no separate node for `⊤`, instead `Pointer` stores references to `⊤` and `⊥`.
-In the current implementation, the DDDMP library the BDD nodes are listed using a post-order
-strategy, in such a way that a node is never listed before its Then/Else children. This seems
-to imply that the first node is always `⊤`, which is checked here to ensure that the further parsing
-is correct.
+In the current implementation, the DDDMP library lists the BDD nodes using a post-order
+strategy, in such a way that a node is never listed before its Then/Else children.
+This implies that the first node is always `⊤`, which is checked here to ensure that the
+further parsing is correct.
 -/
-def checkTopNode (h : IO.FS.Handle) : IO Unit :=
-  parseNodeLine h 0 *> return
+def checkTopNode (h : IO.FS.Handle) : IO Unit := do
+  let ⟨var, high, low⟩ ← parseNodeLine h 1
+  if var != "1" || high != "0" || low != "0" then
+    throwParserError <| .invalidTerminalNode
 
 /--
-The DDDMP format makes a distiction between variables and support variables. For each bdd,
-the support variables are the variables actually occuring in the (internal representation of) the
-bdd (listed in `header.ids`). When representing the nodes in the DDDMP file, the support varibles
+The DDDMP format makes a distinction between variables and support variables. For each bdd,
+the support variables are the variables actually occurring in the (internal representation of) the
+bdd (listed in `header.ids`). When representing the nodes in the DDDMP file, the support variables
 are used, where each of the support variables is identified by its position in `header.ids`.
 -/
 def String.Slice.toVar? (header : Header) (s : String.Slice) :
@@ -290,7 +293,7 @@ def String.Slice.toVar? (header : Header) (s : String.Slice) :
     | throw <| .invalidVariable header.numSuppVars s.copy
   return header.ids[i]
 
-def toNode? (header : Header) (var high low : String.Slice) :
+def mkNode? (header : Header) (var high low : String.Slice) :
     Except ParserError (Node header.numVars (2 * (header.numNodes - 1))) := do
   let var ← var.toVar? header
   let high ← parseDddmpPointer high header.numNodes
@@ -307,40 +310,48 @@ Currently `.varinfo` is ignored.
 def parseNode (h : IO.FS.Handle) (header : Header) (id : ℕ) :
     IO (Node header.numVars (2 * (header.numNodes - 1))) := do
   let ⟨var, high, low⟩ ← parseNodeLine h id
-  match toNode? header var high low with
+  match mkNode? header var high low with
   | .ok node => return node
   | .error e => throwParserError e
 
 def Pointer.compl {m} : Pointer (2 * m) → Pointer (2 * m)
   | terminal b => terminal (not b)
   | node i =>
-    if h : Even i.val then
-      node ⟨i + 1, by grind only [= Nat.even_iff]⟩
+    if h : i.val % 2 = 0 then
+      node ⟨i + 1, by omega⟩
     else
       node ⟨i - 1, by omega⟩
 
 def Node.compl {n m} (N : Node n (2 * m)) : Node n (2 * m) :=
   ⟨N.var, N.low.compl, N.high.compl⟩
 
+/-- Check that the line after the last node is `.end`. -/
+def checkEnd (h : IO.FS.Handle) : IO Unit := do
+  let line ← h.getLine
+  if line.isEmpty then
+    throwParserError <| .unexpectedEndOfFile ".end"
+  else if line.trimAscii != ".end" then
+    throwParserError <| .missingEnd line.trimAscii.copy
+
 def parseBdd (h : IO.FS.Handle) : IO ((n m : ℕ) × Bdd n m) := do
   let header ← parseHeader h
   if header.ids ≠ header.permIds then
     throwParserError .unsupportedPermutation
-  checkTopNode h
-  let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode h header)
-  checkLine h ".end"
-  if h : header.rootIds.size ≠ 1 then
-    throwParserError .expectedSingleRoot
+  else if h1 : header.rootIds.size ≠ 1 then
+    throwParserError .unsupportedRoots
   else
+    checkTopNode h
+    let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode h header)
+    checkEnd h
     let root := header.rootIds[0]
     let nodes := (pos_nodes.flatMap fun N ↦ #v[N, N.compl]).cast (by omega)
     return ⟨header.numVars, 2 * (header.numNodes - 1), Bdd.mk nodes root.toPointer⟩
 
-/-- An incomplete test to check whether a `Bdd` is ordered. -/
+/-- A sound but incomplete test to check whether a `Bdd` is ordered. -/
 def Bdd.isOrdered {n m} (B : Bdd n m) : Bool :=
   B.heap.all fun N =>  N.var.val < N.low.toVar B.heap ∧ N.var.val < N.high.toVar B.heap
 
-lemma Bdd.Orderd_of_isOrderd {n m} {B : Bdd n m} (h1 : B.isOrdered) : B.Ordered := by
+lemma Bdd.ordered_of_isOrderd {n m} {B : Bdd n m} (h1 : B.isOrdered) : B.Ordered := by
   simp only [isOrdered, Bool.decide_and, Vector.all_eq_true, Bool.and_eq_true,
     decide_eq_true_eq] at h1
   rw [ordered_iff']
@@ -350,8 +361,8 @@ lemma Bdd.Orderd_of_isOrderd {n m} {B : Bdd n m} (h1 : B.isOrdered) : B.Ordered 
 
 public def parseBDD' (h : IO.FS.Handle) : IO BDD := do
   let ⟨n, m, B⟩ ← parseBdd h
-  if h : B.isOrdered then
-    let O : OBdd n m := ⟨B, B.Orderd_of_isOrderd h⟩
+  if h1 : B.isOrdered then
+    let O : OBdd n m := ⟨B, B.ordered_of_isOrderd h1⟩
     let ⟨⟨s, O'⟩, h, _⟩ := Reduce.oreduce O
     return ⟨n, s, O', h⟩
   else throwParserError .notOrdered
