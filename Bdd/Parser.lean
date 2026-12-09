@@ -30,8 +30,6 @@ inductive ParserError where
   | invalidTerminalNode
   /-- A node line does not have the expected form. -/
   | invalidNodeLine (id : ℕ)
-  /-- A field of a node line is invalid. -/
-  | invalidNodeField (field : String)
   /-- A node id is not a non-zero integer between `-numNodes` and `numNodes`. -/
   | invalidNodeId (numNodes : ℕ) (found : String)
   /-- A variable is not a natural number smaller than the number of support variables. -/
@@ -60,7 +58,6 @@ instance : ToString ParserError where
         and the line is expected to be of the form \"1 ⊤ <var> 0 0\""
     | .invalidNodeLine id =>
       s!"Expected \"{id} <var-extrainfo> <var-index> <index-high> <index-low>\""
-    | .invalidNodeField field => s!"The {field} is not valid."
     | .invalidNodeId numNodes found =>
       s!"Expected a non-zero integer between -{numNodes} and {numNodes}, but got {found}."
     | .invalidVariable numSuppVars found =>
@@ -76,21 +73,7 @@ def checkLine (h : IO.FS.Handle) (s : String) : IO Unit := do
   if line.trimAscii == s then
     return
   else
-    throwParserError <| .unexpectedLine s.quote s!"{line.quote} {(← h.readToEnd).quote}"
-
-def readNamedLine (h : IO.FS.Handle) (name : String) : IO (List String.Slice) := do
-  let line ← h.getLine
-  let line := line.trimAscii
-  let x :: xs := (line.split " ").toList
-    | throwParserError <| .unexpectedLine s!"{name.quote} followed by something" line.copy.quote
-  if x == name then
-    return xs
-  else
-    throwParserError <| .unexpectedLine name.quote x.copy.quote
-
-def String.toFin? (n : ℕ) (s : String) : Option (Fin n) := do
-  let i ← s.toNat?
-  if h : i < n then some ⟨i, h⟩ else none
+    throwParserError <| .unexpectedLine s.quote line.quote
 
 def String.Slice.toPos? (s : String.Slice) : Option { n : ℕ // 0 < n } := do
   let i ← s.toNat?
@@ -179,9 +162,6 @@ def parseFinValue n (key : String) (value : String.Slice) : Except ParserError (
 def parsePosValue (key : String) (value : String.Slice) : Except ParserError { n // 0 < n } := do
   value.toPos?.toExcept <| .invalidValue key "a positive number" value.copy
 
-def parseIntValue (key : String) (value : String.Slice) : Except ParserError ℤ :=
-  value.toInt?.toExcept <| .invalidValue key "an integer" value.copy
-
 /-- Parse a value consisting of `m` words, each of which is parsed using `parse`. -/
 def parseVector {α} (key : String) (m : ℕ) (parse : String.Slice → Except ParserError α)
     (expected : String) (value : String.Slice) : Except ParserError (Vector α m) := do
@@ -191,16 +171,6 @@ def parseVector {α} (key : String) (m : ℕ) (parse : String.Slice → Except P
     return ⟨as, h⟩
   else
     throw <| .wrongNumberOfValues key m expected as.size
-
-/--
-A root id refers to a node (numbered `1` to `numNodes`), where a negative id denotes the complement
-of that node.
--/
-def parseRootIdValue (numNodes : ℕ) (key : String) (value : String.Slice) : Except ParserError ℤ := do
-  let e := ParserError.invalidValue key s!"a non-zero integer between -{numNodes} and {numNodes}"
-    value.copy
-  let i ← value.toInt?.toExcept e
-  if i ≠ 0 ∧ i.natAbs ≤ numNodes then return i else throw e
 
 /--
 The header of a DDDMP file. The format has no written specification; the fields follow the
@@ -320,9 +290,8 @@ def String.Slice.toVar? (header : Header) (s : String.Slice) :
     | throw <| .invalidVariable header.numSuppVars s.copy
   return header.ids[i]
 
-def toNode? (header : Header) (expectedId : ℕ) (id var high low : String.Slice) :
+def toNode? (header : Header) (var high low : String.Slice) :
     Except ParserError (Node header.numVars (2 * (header.numNodes - 1))) := do
-  if id != toString expectedId then throw <| .invalidNodeLine expectedId
   let var ← var.toVar? header
   let high ← parseDddmpPointer high header.numNodes
   let low ← parseDddmpPointer low header.numNodes
@@ -337,15 +306,10 @@ Currently `.varinfo` is ignored.
 -/
 def parseNode (h : IO.FS.Handle) (header : Header) (id : ℕ) :
     IO (Node header.numVars (2 * (header.numNodes - 1))) := do
-  let line ← h.getLine
-  let words := (splitWords line).toList
-  match words with
-  | [id', _, var, high, low]
-  | [id', var, high, low] =>
-    match toNode? header id id' var high low with
-    | .ok node => return node
-    | .error e => throwParserError e
-  | _ => throwParserError (.invalidNodeLine id)
+  let ⟨var, high, low⟩ ← parseNodeLine h id
+  match toNode? header var high low with
+  | .ok node => return node
+  | .error e => throwParserError e
 
 def Pointer.compl {m} : Pointer (2 * m) → Pointer (2 * m)
   | terminal b => terminal (not b)
@@ -363,7 +327,7 @@ def parseBdd (h : IO.FS.Handle) : IO ((n m : ℕ) × Bdd n m) := do
   if header.ids ≠ header.permIds then
     throwParserError .unsupportedPermutation
   checkTopNode h
-  let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode h header ·)
+  let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode h header)
   checkLine h ".end"
   if h : header.rootIds.size ≠ 1 then
     throwParserError .expectedSingleRoot
