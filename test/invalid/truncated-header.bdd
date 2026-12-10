@@ -1,0 +1,5 @@
+.ver DDDMP-2.0
+.mode A
+.varinfo 0
+.nnodes 4
+.nvars 6
