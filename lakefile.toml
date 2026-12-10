@@ -1,5 +1,6 @@
 name = "bdd"
 defaultTargets = ["Bdd"]
+testDriver = "ParserTest"
 
 [leanOptions]
 pp.unicode.fun = true
@@ -17,3 +18,7 @@ name = "SatSolver"
 
 [[lean_exe]]
 name = "BddParser"
+
+[[lean_exe]]
+name = "ParserTest"
+srcDir = "test"
