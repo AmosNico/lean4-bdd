@@ -5,7 +5,7 @@ import all Bdd.BDD
 import Bdd.Reduce
 
 /-- The errors that can occur while parsing a BDD in the DDDMP format. -/
-inductive ParserError where
+public inductive ParserError where
   /-- A keyword occurs more than once in the header. -/
   | duplicateKeyword (key : String)
   /-- A mandatory keyword does not occur in the header. -/
@@ -20,6 +20,8 @@ inductive ParserError where
   | unsupportedMode (mode : String)
   /-- The variable order differs from the order of the variable indices. -/
   | unsupportedPermutation
+  /-- The variable indices in `.ids` are not strictly increasing. -/
+  | unsortedIds
   /-- The file does not contain exactly one root. -/
   | unsupportedRoots
   /-- The first node is not the terminal node. -/
@@ -37,7 +39,7 @@ inductive ParserError where
   /-- The BDD is not ordered. -/
   | notOrdered
 
-instance : ToString ParserError where
+public instance : ToString ParserError where
   toString
     | .duplicateKeyword key => s!"The keyword {key} occurs more than once in the header."
     | .missingKeyword key => s!"The header does not contain the mandatory keyword {key}."
@@ -49,6 +51,7 @@ instance : ToString ParserError where
     | .unsupportedMode mode =>
       s!"Only text mode (.mode A) is supported, but found .mode {mode}."
     | .unsupportedPermutation => "Permutations of variables are currently not supported."
+    | .unsortedIds => ".ids should list the variable indices in strictly increasing order."
     | .unsupportedRoots => "Currently only bdds with exactly one root are supported."
     | .invalidTerminalNode => "The first node should represent ⊤, \
         and the line is expected to be of the form \"1 ⊤ 1 0 0\""
@@ -62,8 +65,10 @@ instance : ToString ParserError where
     | .missingEnd found => s!"Expected \".end\" after the last node, but found {found.quote}."
     | .notOrdered => "The given bdd is not ordered"
 
-def throwParserError {α} (e : ParserError) : IO α :=
-  throw <| IO.userError <| toString e
+abbrev Parser := ExceptT ParserError IO
+
+def throwParserError {α} (e : ParserError) : Parser α :=
+  throw e
 
 def String.Slice.toPos? (s : String.Slice) : Option { n : ℕ // 0 < n } := do
   let i ← s.toNat?
@@ -110,16 +115,17 @@ def DddmpPointer.toPointer {numNodes} (node : DddmpPointer numNodes) :
 
 abbrev Header' := Std.HashMap String.Slice String.Slice
 
-def Header'.insert? (header : Header') (key value : String.Slice) : IO Header' :=
+def Header'.insert? (header : Header') (key value : String.Slice) : Except ParserError Header' :=
   if key ∈ header then
-    throwParserError <| .duplicateKeyword key.copy
+    throw <| .duplicateKeyword key.copy
   else
     return header.insert key value
 
-partial def parseHeader' (h : IO.FS.Handle) (header : Header') : IO Header' := do
+partial def parseHeader' (h : IO.FS.Handle) (header : Header') :
+    Parser Header' := do
   let line ← h.getLine
   if line.isEmpty then
-    throwParserError <| .unexpectedEndOfFile "the rest of the header and .nodes"
+    throw <| .unexpectedEndOfFile "the rest of the header and .nodes"
   let line := line.trimAscii
   if line.startsWith "#" || line.isEmpty then
     parseHeader' h header
@@ -232,6 +238,8 @@ def Header'.toHeader (header : Header') : Except ParserError Header := do
     (parseVector ".orderedvarnames" numVars (.ok ·.copy) "variable names")
   let ids ← parseVector ".ids" numSuppVars (parseFinValue numVars ".ids")
     s!"natural numbers smaller than {numVars}" (← header.get ".ids")
+  if !Nat.all (numSuppVars - 1) fun i hi ↦ ids[i] < ids[i + 1] then
+    throw .unsortedIds
   let permids ← parseVector ".permids" numSuppVars (parseFinValue numVars ".permids")
     s!"natural numbers smaller than {numVars}" (← header.get ".permids")
   let numRoots ← parseNatValue ".nroots" (← header.get ".nroots")
@@ -242,7 +250,7 @@ def Header'.toHeader (header : Header') : Except ParserError Header := do
   return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
     orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
 
-def parseHeader (h : IO.FS.Handle) : IO Header := do
+def parseHeader (h : IO.FS.Handle) : Parser Header := do
   match (← parseHeader' h ∅).toHeader with
   | .ok header => return header
   | .error e => throwParserError e
@@ -254,10 +262,10 @@ high index and the low index.
 Currently the information from `.varinfo` is ignored.
 -/
 def parseNodeLine (h : IO.FS.Handle) (id : ℕ) :
-    IO (String.Slice × String.Slice × String.Slice) := do
+    Parser (String.Slice × String.Slice × String.Slice) := do
   let line ← h.getLine
   if line.isEmpty then
-    throwParserError <| .unexpectedEndOfFile s!"node {id}"
+    throw <| .unexpectedEndOfFile s!"node {id}"
   let words := (splitWords line).toList
   match words with
   | [id', _, var, high, low]
@@ -276,7 +284,7 @@ strategy, in such a way that a node is never listed before its Then/Else childre
 This implies that the first node is always `⊤`, which is checked here to ensure that the
 further parsing is correct.
 -/
-def checkTopNode (h : IO.FS.Handle) : IO Unit := do
+def checkTopNode (h : IO.FS.Handle) : Parser Unit := do
   let ⟨var, high, low⟩ ← parseNodeLine h 1
   if var != "1" || high != "0" || low != "0" then
     throwParserError <| .invalidTerminalNode
@@ -286,6 +294,9 @@ The DDDMP format makes a distinction between variables and support variables. Fo
 the support variables are the variables actually occurring in the (internal representation of) the
 bdd (listed in `header.ids`). When representing the nodes in the DDDMP file, the support variables
 are used, where each of the support variables is identified by its position in `header.ids`.
+
+The order of the variables in the `Bdd` is given by `header.permIds`. In this libray the names and
+the order coincide, and correctness of this function relies on `header.ids = header.permIds`.
 -/
 def String.Slice.toVar? (header : Header) (s : String.Slice) :
     Except ParserError (Fin header.numVars) := do
@@ -308,7 +319,7 @@ where `<var-extrainfo>` is optional.
 Currently `.varinfo` is ignored.
 -/
 def parseNode (h : IO.FS.Handle) (header : Header) (id : ℕ) :
-    IO (Node header.numVars (2 * (header.numNodes - 1))) := do
+    Parser (Node header.numVars (2 * (header.numNodes - 1))) := do
   let ⟨var, high, low⟩ ← parseNodeLine h id
   match mkNode? header var high low with
   | .ok node => return node
@@ -326,14 +337,14 @@ def Node.compl {n m} (N : Node n (2 * m)) : Node n (2 * m) :=
   ⟨N.var, N.low.compl, N.high.compl⟩
 
 /-- Check that the line after the last node is `.end`. -/
-def checkEnd (h : IO.FS.Handle) : IO Unit := do
+def checkEnd (h : IO.FS.Handle) : Parser Unit := do
   let line ← h.getLine
   if line.isEmpty then
     throwParserError <| .unexpectedEndOfFile ".end"
   else if line.trimAscii != ".end" then
     throwParserError <| .missingEnd line.trimAscii.copy
 
-def parseBdd (h : IO.FS.Handle) : IO ((n m : ℕ) × Bdd n m) := do
+def parseBdd (h : IO.FS.Handle) : Parser ((n m : ℕ) × Bdd n m) := do
   let header ← parseHeader h
   if header.ids ≠ header.permIds then
     throwParserError .unsupportedPermutation
@@ -359,13 +370,14 @@ lemma Bdd.ordered_of_isOrderd {n m} {B : Bdd n m} (h1 : B.isOrdered) : B.Ordered
   case low => simp_all [Fin.lt_def, Pointer.toVar_node]
   case high => simp_all [Fin.lt_def, Pointer.toVar_node]
 
-public def parseBDD' (h : IO.FS.Handle) : IO BDD := do
-  let ⟨n, m, B⟩ ← parseBdd h
-  if h1 : B.isOrdered then
-    let O : OBdd n m := ⟨B, B.ordered_of_isOrderd h1⟩
-    let ⟨⟨s, O'⟩, h, _⟩ := Reduce.oreduce O
-    return ⟨n, s, O', h⟩
-  else throwParserError .notOrdered
+public def parseBddHandle (h : IO.FS.Handle) : IO (Except ParserError BDD) :=
+  ExceptT.run do
+    let ⟨n, m, B⟩ ← parseBdd h
+    if h1 : B.isOrdered then
+      let O : OBdd n m := ⟨B, B.ordered_of_isOrderd h1⟩
+      let ⟨⟨s, O'⟩, h, _⟩ := Reduce.oreduce O
+      return ⟨n, s, O', h⟩
+    else throwParserError .notOrdered
 
-public def parseBDD (path : System.FilePath) : IO BDD := do
-  IO.FS.Handle.mk path IO.FS.Mode.read >>= parseBDD'
+public def parseBddFile (path : System.FilePath) : IO (Except ParserError BDD) := do
+  IO.FS.Handle.mk path IO.FS.Mode.read >>= parseBddHandle
