@@ -10,6 +10,11 @@ name = "mathlib"
 scope = "leanprover-community"
 rev = "v4.36.0"
 
+[[require]]
+name = "ParseIt"
+git = "https://github.com/AmosNico/lean4-parseit"
+rev = "lightweight"
+
 [[lean_lib]]
 name = "Bdd"
 
