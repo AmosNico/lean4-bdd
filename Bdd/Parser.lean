@@ -60,7 +60,7 @@ public inductive ParserError where
   /-- The file contains ADDs (`.add`), which are not supported. -/
   | unsupportedAdd
   /-- The file is not in text mode (`.mode A`). -/
-  | unsupportedMode (mode : String)
+  | unsupportedMode (mode : Char)
   /-- The variable indices in `.ids` are not strictly increasing. -/
   | unsortedIds
   /-- The file does not contain exactly one root. -/
@@ -156,12 +156,6 @@ def DddmpPointer.ofInt? (numNodes : ℕ) (x : ℤ) : Except ParserError (DddmpPo
   else
     throw <| .invalidNodeId numNodes (toString x)
 
-def parseDddmpPointer (numNodes : ℕ) (s : String.Slice) :
-    Except ParserError (DddmpPointer numNodes) := do
-  let some x := s.toInt?
-    | throw <| .invalidNodeId numNodes s.copy
-  DddmpPointer.ofInt? numNodes x
-
 /--
 The DDDMP format supports complemented edges, but the library does not. The nodes in the
 DDDMP format follow a 1-based numbering, whereas the library uses a 0-based numbering.
@@ -178,76 +172,48 @@ def DddmpPointer.toPointer {numNodes} (node : DddmpPointer numNodes) :
   else
     .node ⟨2 * node.val - 3, by grind only [node.isLe, node.neZero]⟩
 
-abbrev Header' := Std.HashMap String.Slice String.Slice
-
-def Header'.insert? (header : Header') (key value : String.Slice) : Except ParserError Header' :=
-  if key ∈ header then
-    throw <| .duplicateKeyword key.copy
-  else
-    return header.insert key value
-
 /-- Parse zero or more whitespace characters and ignore the results. -/
 def dropWhitespace : Parser Unit :=
-  dropMany Char.ASCII.whitespace
+  dropMany (Char.space <|> Char.tab)
 
 def parseFin (n : ℕ) : Parser (Fin n) := do
   let i ← Char.ASCII.parseNat
   if h : i < n then
     return ⟨i, h⟩
   else
-    throwUnexpectedWithMessage none s!"Expected a natural number less then {n}"
+    throwUnexpectedWithMessage none s!"Expected a natural number less then {n}."
+
+def parsePos : Parser { n // 0 < n } := do
+  let i ← Char.ASCII.parseNat
+  if h : 0 < i then
+    return ⟨i, h⟩
+  else
+    throwUnexpectedWithMessage none s!"Expected a positive natural number."
 
 /-- Parse character until encountering whitespace, and return the parsed string. -/
 def parseWord : Parser String :=
   let stop := lookAhead <| drop 1 (Char.ASCII.whitespace <|> Char.ASCII.lf) <|> endOfInput
   Prod.fst <$> foldlUntil String.push "" stop anyToken
 
+def parseVector {α} (m : ℕ) (p : Parser α) : Parser (Vector α m) := do
+  let as ← takeMany (p <* dropWhitespace)
+  if h : as.size = m then
+    return ⟨as, h⟩
+  else
+    throw <| .wrongNumberOfValues sorry m sorry as.size
+
+def parseOption {α} (p : Parser α) : Parser (Option α) :=
+  some <$> p <|> return none
+
 def parseLine : Parser String :=
-  Prod.fst <$> foldlUntil String.push "" Char.eol anyToken
+  Prod.fst <$> foldlUntil String.push "" (lookAhead Char.eol) anyToken
 
 def dropComment : Parser Unit :=
   token '#' *> dropUntil Char.eol anyToken *> return
 
-def parseHeaderLine : Parser (String × String) := do
-  let key ← parseWord <* dropWhitespace
-  if key != ".node" then
-    let val ← parseLine
-    return (key, val)
-  else
-    throwUnexpected
-
-/-- Split a header value into its whitespace-separated words. -/
-def splitWords (s : String.Slice) :=
-  s.split Char.isWhitespace |>.filter (!String.Slice.isEmpty ·)
-
-/-- The value of a mandatory header keyword. -/
-def Header'.get (header : Header') (key : String) : Except ParserError String.Slice := do
-  let some value := header[key.toSlice]?
-    | throw <| .missingKeyword key
-  return value
-
-/-- Parse the value of an optional header keyword, if it is present. -/
-def Header'.getOptional (header : Header') (key : String) : (Option String.Slice) :=
-  header[key.toSlice]?
-
-def parseNatValue (key : String) (value : String.Slice) : Except ParserError ℕ :=
-  value.toNat?.toExcept <| .invalidValue key "a natural number" value.copy
-
-def parseFinValue n (key : String) (value : String.Slice) : Except ParserError (Fin n) := do
-  (value.toFin? n).toExcept <| .invalidValue key s!"a natural number less than {n}" value.copy
-
-def parsePosValue (key : String) (value : String.Slice) : Except ParserError { n // 0 < n } := do
-  value.toPos?.toExcept <| .invalidValue key "a positive number" value.copy
-
-/-- Parse a value consisting of `m` words, each of which is parsed using `parse`. -/
-def parseVector {α} (key : String) (m : ℕ) (parse : String.Slice → Except ParserError α)
-    (expected : String) (value : String.Slice) : Except ParserError (Vector α m) := do
-  let .ok as := splitWords value |>.mapM parse |>.toArray
-    | throw <| .invalidValue key expected value.copy
-  if h : as.size = m then
-    return ⟨as, h⟩
-  else
-    throw <| .wrongNumberOfValues key m expected as.size
+def parseDddmpPointer (numNodes : ℕ) : Parser (DddmpPointer numNodes) := do
+  let x ← Char.ASCII.parseInt
+  liftExcept <| DddmpPointer.ofInt? numNodes x
 
 /--
 The header of a DDDMP file. The format has no written specification; the fields follow the
@@ -294,40 +260,43 @@ structure Header where
   /-- `.rootids`: the node of each root; a negative id denotes a complemented root. -/
   rootIds : Vector (DddmpPointer numNodes) numRoots
 
--- TODO : unknown fields are silently ignored
-def Header'.toHeader (header : Header') : Except ParserError Header := do
-  let version := header.getOptional ".ver" |>.map String.Slice.copy
-  if header.contains ".add".toSlice then
-    throw .unsupportedAdd
-  /- `.mode`: `A` for text, `B` for binary. -/
-  let mode ← header.get ".mode"
-  if mode != "A" then
-    throw <| .unsupportedMode mode.copy
-  let varInfo ← parseFinValue 5 ".varinfo" (header.getOptional ".varinfo" |>.getD "0")
-  let ddName := header.getOptional ".dd" |>.map String.Slice.copy
-  let numNodes ← parsePosValue ".nnodes" (← header.get ".nnodes")
-  let numVars ← parseNatValue ".nvars" (← header.get ".nvars")
-  let numSuppVars ← parseNatValue ".nsuppvars" (← header.get ".nsuppvars")
-  let suppVarNames ← header.getOptional ".suppvarnames" |>.mapM
-    (parseVector ".suppvarnames" numSuppVars (.ok ·.copy) "variable names")
-  let orderedVarNames ← header.getOptional ".orderedvarnames" |>.mapM
-    (parseVector ".orderedvarnames" numVars (.ok ·.copy) "variable names")
-  let ids ← parseVector ".ids" numSuppVars (parseFinValue numVars ".ids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".ids")
-  let permids ← parseVector ".permids" numSuppVars (parseFinValue numVars ".permids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".permids")
-  let numRoots ← parseNatValue ".nroots" (← header.get ".nroots")
-  let rootNames ← header.getOptional ".rootnames" |>.mapM
-    (parseVector ".rootnames" numRoots (.ok ·.copy) "root names")
-  let rootIds ← parseVector ".rootids" numRoots (parseDddmpPointer numNodes)
-    s!"non-zero integers between -{numNodes.val} and {numNodes.val}" (← header.get ".rootids")
-  return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
-    orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
+partial def parseMandatoryField {α} (key : String) (p : Parser α) : Parser α :=
+  dropComment *> parseMandatoryField key p <|>
+  Char.string key *> dropWhitespace *> p <* dropWhitespace <* Char.eol
+
+partial def parseOptionalField {α} (key : String) (p : Parser α) : Parser (Option α) :=
+  dropComment *> parseOptionalField key p <|>
+  parseOption (Char.string key *> dropWhitespace *> p <* dropWhitespace <* Char.eol)
+
+/-
+  .ver .add .bdd .mode  .varinfo  .dd  .nnodes  .nvars  .nsuppvars                                                                 │                                No changes this session
+  .suppvarnames  .orderedvarnames  .ids  .permids  .auxids                                                                │
+  .nroots  .rootids  .rootnames  .nodes … .end
+-/
 
 def parseHeader : Parser Header := do
-  let f := fun header (key, val) ↦ liftExcept <| Header'.insert? header key val
-  let header' ← foldlP f ∅ parseHeaderLine
-  liftExcept <| Header'.toHeader header'
+  let version ← parseOptionalField ".ver" parseWord
+  let add ← parseOptionalField ".add" <| pure ()
+  if add.isSome then throw .unsupportedAdd
+  let _ ← parseOptionalField ".bdd" <| pure ()
+  /- `.mode`: `A` for text, `B` for binary. -/
+  let mode ← parseMandatoryField ".mode" <| Char.ASCII.alpha
+  if mode != 'A' then throw <| .unsupportedMode mode
+  let varInfo := (← parseOptionalField ".varinfo" (parseFin 5)).getD 0
+  let ddName ← parseOptionalField ".dd" parseLine
+  let numNodes ← parseMandatoryField ".nnodes" parsePos
+  let numVars ← parseMandatoryField ".nvars" Char.ASCII.parseNat
+  let numSuppVars ← parseMandatoryField ".nsuppvars" Char.ASCII.parseNat
+  let suppVarNames ← parseOptionalField ".suppvarnames" <| parseVector numSuppVars parseWord
+  let orderedVarNames ← parseOptionalField ".orderedvarnames" <| parseVector numVars parseWord
+  let ids ← parseMandatoryField ".ids" <| parseVector numSuppVars <| parseFin numVars
+  let permids ← parseMandatoryField ".permids" <| parseVector numSuppVars <| parseFin numVars
+  let _ ← parseOptionalField ".auxids" <| parseVector numSuppVars <| parseFin numVars
+  let numRoots ← parseMandatoryField ".nroots" Char.ASCII.parseNat
+  let rootNames ← parseOptionalField ".rootnames" <| parseVector numRoots parseWord
+  let rootIds ← parseMandatoryField ".rootids" <| parseVector numRoots (parseDddmpPointer numNodes)
+  return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
+    orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
 
 /--
 The DDDMP format makes a distinction between variables and support variables. For each bdd,
@@ -350,7 +319,7 @@ def parseNodeLine (header : Header) (id : ℕ) : Parser (Fin header.numVars × �
   if header.varinfo ≠ 4 then parseWord *> dropWhitespace
   let var ← parseVar header <* dropWhitespace
   let high ← Char.ASCII.parseInt <* dropWhitespace
-  let low ← Char.ASCII.parseInt <* dropWhitespace
+  let low ← Char.ASCII.parseInt <* dropWhitespace <* Char.eol
   return ⟨var, high, low⟩
 
 /--
@@ -385,6 +354,7 @@ def parseBdd' : Parser ((n m : ℕ) × Bdd n m) := do
   if h1 : header.rootIds.size ≠ 1 then
     throw .unsupportedRoots
   else
+    parseMandatoryField ".nodes" <| return ()
     checkTopNode header
     let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode header)
     Char.string ".end" *> dropWhitespace
