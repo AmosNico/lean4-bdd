@@ -47,18 +47,81 @@ lemma Bdd.ordered_of_isOrdered {n m} {B : Bdd n m} (h1 : B.isOrdered) : B.Ordere
 
 namespace BddParser
 
+/-- The keywords that can occur in the header of a DDDMP file. -/
+public inductive Keyword where
+  /-- `.ver` -/
+  | ver
+  /-- `.add`: the file contains ADDs. -/
+  | add
+  /-- `.bdd`: the file contains BDDs. -/
+  | bdd
+  /-- `.mode` -/
+  | mode
+  /-- `.varinfo` -/
+  | varinfo
+  /-- `.dd` -/
+  | dd
+  /-- `.nnodes` -/
+  | nnodes
+  /-- `.nvars` -/
+  | nvars
+  /-- `.nsuppvars` -/
+  | nsuppvars
+  /-- `.suppvarnames` -/
+  | suppvarnames
+  /-- `.orderedvarnames` -/
+  | orderedvarnames
+  /-- `.ids` -/
+  | ids
+  /-- `.permids` -/
+  | permids
+  /-- `.auxids` -/
+  | auxids
+  /-- `.nroots` -/
+  | nroots
+  /-- `.rootids` -/
+  | rootids
+  /-- `.rootnames` -/
+  | rootnames
+  /-- `.nodes`: marks the end of the header. -/
+  | nodes
+  deriving DecidableEq, Hashable, Repr
+
+/-- The string used for the keyword in a DDDMP file (including the leading `.`). -/
+public def Keyword.toString : Keyword → String
+  | .ver => ".ver"
+  | .add => ".add"
+  | .bdd => ".bdd"
+  | .mode => ".mode"
+  | .varinfo => ".varinfo"
+  | .dd => ".dd"
+  | .nnodes => ".nnodes"
+  | .nvars => ".nvars"
+  | .nsuppvars => ".nsuppvars"
+  | .suppvarnames => ".suppvarnames"
+  | .orderedvarnames => ".orderedvarnames"
+  | .ids => ".ids"
+  | .permids => ".permids"
+  | .auxids => ".auxids"
+  | .nroots => ".nroots"
+  | .rootids => ".rootids"
+  | .rootnames => ".rootnames"
+  | .nodes => ".nodes"
+
+public instance : ToString Keyword := ⟨Keyword.toString⟩
+
 /-- The errors that can occur while parsing a BDD in the DDDMP format. -/
 public inductive ParserError where
   /-- Encountered an invalid keyword. -/
   | invalidKeyword (key : String)
   /-- A keyword occurs more than once in the header. -/
-  | duplicateKeyword (key : String)
+  | duplicateKeyword (key : Keyword)
   /-- A mandatory keyword does not occur in the header. -/
-  | missingKeyword (key : String)
+  | missingKeyword (key : Keyword)
   /-- The value following a keyword is invalid. -/
-  | invalidValue (key expected found : String)
+  | invalidValue (key : Keyword) (expected found : String)
   /-- The value following a keyword does not have the expected number of words. -/
-  | wrongNumberOfValues (key : String) (expectedNumber : ℕ) (expected : String) (found : ℕ)
+  | wrongNumberOfValues (key : Keyword) (expectedNumber : ℕ) (expected : String) (found : ℕ)
   /-- The file contains ADDs (`.add`), which are not supported. -/
   | unsupportedAdd
   /-- The file is not in text mode (`.mode A`). -/
@@ -152,15 +215,13 @@ structure DddmpPointer (numNodes : ℕ) where
   isLe : val ≤ numNodes
   isPos : Bool
 
-def parseDddmpPointer (s : String.Slice) (numNodes : ℕ) :
+def DddmpPointer.ofInt? (numNodes : ℕ) (x : ℤ) :
     Except ParserError (DddmpPointer numNodes) := do
-  let some x := s.toInt?
-    | throw <| .invalidNodeId numNodes s.copy
   let val := x.natAbs
   if h : val ≠ 0 ∧ val ≤ numNodes then
     return ⟨val, h.1, h.2, 0 < x⟩
   else
-    throw <| .invalidNodeId numNodes s.copy
+    throw <| .invalidNodeId numNodes x
 
 /--
 The DDDMP format supports complemented edges, but the library does not. The nodes in the
@@ -178,18 +239,12 @@ def DddmpPointer.toPointer {numNodes} (node : DddmpPointer numNodes) :
   else
     .node ⟨2 * node.val - 3, by grind only [node.isLe, node.neZero]⟩
 
-abbrev Header' := Std.HashMap String.Slice String.Slice
-
-def Header'.insert? (header : Header') (key value : String.Slice) : Except ParserError Header' :=
-  if key ∈ header then
-    throw <| .duplicateKeyword key.copy
-  else
-    return header.insert key value
-
-
 /-- Parse zero or more whitespace characters and ignore the results. -/
 def dropWhitespace : Parser Unit :=
-  dropMany Char.ASCII.whitespace
+  dropMany (Char.space <|> Char.tab)
+
+def dropEol : Parser Unit :=
+  dropWhitespace <* Char.eol
 
 def parseFin (n : ℕ) : Parser (Fin n) := do
   let i ← Char.ASCII.parseNat
@@ -215,96 +270,108 @@ def dropComment : Parser Unit :=
 def parseArray {α} (p : Parser α) : Parser (Array α) :=
   Prod.fst <$> takeUntil Char.eol (p <* dropWhitespace)
 
-abbrev HeaderVal : String → Type
-  | ".ver" => String
-  | ".mode" => String
-  | ".varinfo" => Fin 5
-  | ".dd" => String
-  | ".nnodes" => ℕ
-  | ".nvars" => ℕ
-  | ".nsuppvars" => ℕ
-  | ".suppvarnames" => Array String
-  | ".orderedvarnames" => Array String
-  | ".ids" => Array ℕ
-  | ".permids" => Array ℕ
-  | ".auxids" => Array ℤ
-  | ".nroots" => ℕ
-  | ".rootnames" => Array String
-  | ".rootids" => Array ℤ
-  | _ => Empty
+def Keyword.ofString? : String → Except ParserError Keyword
+  | ".ver" => .ok .ver
+  | ".add" => .ok .add
+  | ".bdd" => .ok .bdd
+  | ".mode" => .ok .mode
+  | ".varinfo" => .ok .varinfo
+  | ".dd" => .ok .dd
+  | ".nnodes" => .ok .nnodes
+  | ".nvars" => .ok .nvars
+  | ".nsuppvars" => .ok .nsuppvars
+  | ".suppvarnames" => .ok .suppvarnames
+  | ".orderedvarnames" => .ok .orderedvarnames
+  | ".ids" => .ok .ids
+  | ".permids" => .ok .permids
+  | ".auxids" => .ok .auxids
+  | ".nroots" => .ok .nroots
+  | ".rootids" => .ok .rootids
+  | ".rootnames" => .ok .rootnames
+  | ".nodes" => .ok .nodes
+  | s => throw <| .invalidKeyword s
 
-def PartialHeader := Std.DHashMap String HeaderVal
+abbrev Keyword.ValueType : Keyword → Type
+  | ver => String
+  | add => Unit
+  | bdd => Unit
+  | mode => String
+  | varinfo => Fin 5
+  | dd => String
+  | nnodes => ℕ
+  | nvars => ℕ
+  | nsuppvars => ℕ
+  | suppvarnames => Array String
+  | orderedvarnames => Array String
+  | ids => Array ℕ
+  | permids => Array ℕ
+  | auxids => Array ℤ
+  | nroots => ℕ
+  | rootnames => Array String
+  | rootids => Array ℤ
+  | nodes => Unit
+
+def PartialHeader := Std.DHashMap Keyword Keyword.ValueType
+deriving EmptyCollection
 
 /-- The value of a mandatory header keyword. -/
-def PartialHeader.get (header : PartialHeader) (key : String) :
-    Except ParserError (HeaderVal key) := do
+def PartialHeader.get (header : PartialHeader) (key : Keyword) :
+    Except ParserError key.ValueType := do
   let some value := header.get? key
     | throw <| .missingKeyword key
   return value
 
-def PartialHeader.insert? (header : PartialHeader) (key : String) (val : HeaderVal key) :
+def PartialHeader.insert? (header : PartialHeader) (key : Keyword) (val : key.ValueType) :
     Except ParserError PartialHeader :=
   if header.contains key then
     throw <| .duplicateKeyword key
   else
     return header.insert key val
 
-def parseHeaderVal : Std.DHashMap String (Parser <| HeaderVal ·) := {
-  ⟨".ver", parseWord⟩,
-  ⟨".mode", parseWord⟩,
-  ⟨".varinfo", parseFin 5⟩,
-  ⟨".dd", parseWord⟩,
-  ⟨".nnodes", Char.ASCII.parseNat⟩,
-  ⟨".nvars", Char.ASCII.parseNat⟩,
-  ⟨".nsuppvars", Char.ASCII.parseNat⟩,
-  ⟨".suppvarnames", parseArray parseWord⟩,
-  ⟨".orderedvarnames", parseArray parseWord⟩,
-  ⟨".ids", parseArray Char.ASCII.parseNat⟩,
-  ⟨".permids", parseArray Char.ASCII.parseNat⟩,
-  ⟨".auxids", parseArray Char.ASCII.parseInt⟩,
-  ⟨".nroots", Char.ASCII.parseNat⟩,
-  ⟨".rootnames", parseArray parseWord⟩,
-  ⟨".rootids", parseArray Char.ASCII.parseInt⟩
+def parseHeaderValue : Std.DHashMap Keyword (Parser <| Keyword.ValueType ·) := {
+  ⟨.ver, parseWord⟩,
+  ⟨.mode, parseWord⟩,
+  ⟨.varinfo, parseFin 5⟩,
+  ⟨.dd, parseWord⟩,
+  ⟨.nnodes, Char.ASCII.parseNat⟩,
+  ⟨.nvars, Char.ASCII.parseNat⟩,
+  ⟨.nsuppvars, Char.ASCII.parseNat⟩,
+  ⟨.suppvarnames, parseArray parseWord⟩,
+  ⟨.orderedvarnames, parseArray parseWord⟩,
+  ⟨.ids, parseArray Char.ASCII.parseNat⟩,
+  ⟨.permids, parseArray Char.ASCII.parseNat⟩,
+  ⟨.auxids, parseArray Char.ASCII.parseInt⟩,
+  ⟨.nroots, Char.ASCII.parseNat⟩,
+  ⟨.rootnames, parseArray parseWord⟩,
+  ⟨.rootids, parseArray Char.ASCII.parseInt⟩
   }
 
 partial def parsePartialHeader (header : PartialHeader) : Parser PartialHeader :=
   (dropComment *> parsePartialHeader header) <|> do
   let key ← dropWhitespace *> parseWord <* dropWhitespace
-  match parseHeaderVal.get? key with
+  let key ← liftExcept <| Keyword.ofString? key
+  match parseHeaderValue.get? key with
   | some p =>
     let header ← liftExcept <| header.insert? key (← p)
     parsePartialHeader header
   | none =>
-    if key == ".nodes" then
-      return header
-    else
-      throw <| .invalidKeyword key
+    sorry
 
 /-- Split a header value into its whitespace-separated words. -/
 def splitWords (s : String.Slice) :=
   s.split Char.isWhitespace |>.filter (!String.Slice.isEmpty ·)
 
-/-- The value of a mandatory header keyword. -/
-def Header'.get (header : Header') (key : String) : Except ParserError String.Slice := do
-  let some value := header[key.toSlice]?
-    | throw <| .missingKeyword key
-  return value
-
-/-- Parse the value of an optional header keyword, if it is present. -/
-def Header'.getOptional (header : Header') (key : String) : (Option String.Slice) :=
-  header[key.toSlice]?
-
-def parseNatValue (key : String) (value : String.Slice) : Except ParserError ℕ :=
+def parseNatValue (key : Keyword) (value : String.Slice) : Except ParserError ℕ :=
   value.toNat?.toExcept <| .invalidValue key "a natural number" value.copy
 
-def parseFinValue n (key : String) (value : String.Slice) : Except ParserError (Fin n) := do
+def parseFinValue n (key : Keyword) (value : String.Slice) : Except ParserError (Fin n) := do
   (value.toFin? n).toExcept <| .invalidValue key s!"a natural number less than {n}" value.copy
 
-def parsePosValue (key : String) (value : String.Slice) : Except ParserError { n // 0 < n } := do
+def parsePosValue (key : Keyword) (value : String.Slice) : Except ParserError { n // 0 < n } := do
   value.toPos?.toExcept <| .invalidValue key "a positive number" value.copy
 
 /-- Parse a value consisting of `m` words, each of which is parsed using `parse`. -/
-def parseVector {α} (key : String) (m : ℕ) (parse : String.Slice → Except ParserError α)
+def parseVector {α} (key : Keyword) (m : ℕ) (parse : String.Slice → Except ParserError α)
     (expected : String) (value : String.Slice) : Except ParserError (Vector α m) := do
   let .ok as := splitWords value |>.mapM parse |>.toArray
     | throw <| .invalidValue key expected value.copy
@@ -358,107 +425,30 @@ structure Header where
   /-- `.rootids`: the node of each root; a negative id denotes a complemented root. -/
   rootIds : Vector (DddmpPointer numNodes) numRoots
 
--- TODO : unknown fields are silently ignored
-def Header'.toHeader (header : Header') : Except ParserError Header := do
-  let version := header.getOptional ".ver" |>.map String.Slice.copy
-  if header.contains ".add".toSlice then
-    throw .unsupportedAdd
-  /- `.mode`: `A` for text, `B` for binary. -/
-  let mode ← header.get ".mode"
-  if mode != "A" then
-    throw <| .unsupportedMode mode.copy
-  let varInfo ← parseFinValue 5 ".varinfo" (header.getOptional ".varinfo" |>.getD "0")
-  let ddName := header.getOptional ".dd" |>.map String.Slice.copy
-  let numNodes ← parsePosValue ".nnodes" (← header.get ".nnodes")
-  let numVars ← parseNatValue ".nvars" (← header.get ".nvars")
-  let numSuppVars ← parseNatValue ".nsuppvars" (← header.get ".nsuppvars")
-  let suppVarNames ← header.getOptional ".suppvarnames" |>.mapM
-    (parseVector ".suppvarnames" numSuppVars (.ok ·.copy) "variable names")
-  let orderedVarNames ← header.getOptional ".orderedvarnames" |>.mapM
-    (parseVector ".orderedvarnames" numVars (.ok ·.copy) "variable names")
-  let ids ← parseVector ".ids" numSuppVars (parseFinValue numVars ".ids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".ids")
-  let permids ← parseVector ".permids" numSuppVars (parseFinValue numVars ".permids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".permids")
-  let numRoots ← parseNatValue ".nroots" (← header.get ".nroots")
-  let rootNames ← header.getOptional ".rootnames" |>.mapM
-    (parseVector ".rootnames" numRoots (.ok ·.copy) "root names")
-  let rootIds ← parseVector ".rootids" numRoots (DddmpPointer.ofInt? numNodes)
-    s!"non-zero integers between -{numNodes.val} and {numNodes.val}" (← header.get ".rootids")
-  return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
-    orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
-
-
 
 -- TODO : unknown fields are silently ignored
 def PartialHeader.toHeader (header : PartialHeader) : Except ParserError Header := do
-  let version := header.get? ".ver"
+  let version := header.get? .ver
   /- `.mode`: `A` for text, `B` for binary. -/
-  let mode ← header.get ".mode"
-  if mode != "A" then
-    throw <| .unsupportedMode mode
-  let varInfo ← parseFinValue 5 ".varinfo" (header.getOptional ".varinfo" |>.getD "0")
-  let ddName := header.getOptional ".dd" |>.map String.Slice.copy
-  let numNodes ← parsePosValue ".nnodes" (← header.get ".nnodes")
-  let numVars ← parseNatValue ".nvars" (← header.get ".nvars")
-  let numSuppVars ← parseNatValue ".nsuppvars" (← header.get ".nsuppvars")
-  let suppVarNames ← header.getOptional ".suppvarnames" |>.mapM
-    (parseVector ".suppvarnames" numSuppVars (.ok ·.copy) "variable names")
-  let orderedVarNames ← header.getOptional ".orderedvarnames" |>.mapM
-    (parseVector ".orderedvarnames" numVars (.ok ·.copy) "variable names")
-  let ids ← parseVector ".ids" numSuppVars (parseFinValue numVars ".ids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".ids")
-  let permids ← parseVector ".permids" numSuppVars (parseFinValue numVars ".permids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".permids")
-  let numRoots ← parseNatValue ".nroots" (← header.get ".nroots")
-  let rootNames ← header.getOptional ".rootnames" |>.mapM
-    (parseVector ".rootnames" numRoots (.ok ·.copy) "root names")
-  let rootIds ← parseVector ".rootids" numRoots (DddmpPointer.ofInt? numNodes)
-    s!"non-zero integers between -{numNodes.val} and {numNodes.val}" (← header.get ".rootids")
+  let mode ← header.get .mode
+  if mode != "A" then throw <| .unsupportedMode mode
+  let varInfo := header.get? .varinfo |>.getD 0
+  let ddName := header.get? .dd
+  let numNodes ← header.get .nnodes
+  let numVars ← header.get .nvars
+  let numSuppVars ← header.get .nsuppvars
+  let suppVarNames := header.get? .suppvarnames
+  let orderedVarNames := header.get? .orderedvarnames
+  let ids ← header.get .ids
+  let permids ← header.get .permids
+  let numRoots ← header.get .nroots
+  let rootNames := header.get? .rootnames
+  let rootIds ← header.get .rootids
   return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
     orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
 
-/-
-  .ver  .mode  .varinfo  .dd  .nnodes  .nvars  .nsuppvars
-  .suppvarnames  .orderedvarnames  .ids  .permids  .auxids
-  .nroots  .rootids  .rootnames  .nodes … .end
-
-
 def parseHeader : Parser Header := do
-  let version ← parseOption <| Char.string ".ver" *> dropWhitespace *> parseWord <* Char.eol
-  --header.getOptional ".ver" |>.map String.Slice.copy
-  if header.contains ".add".toSlice then
-    throw .unsupportedAdd
-  /- `.mode`: `A` for text, `B` for binary. -/
-  let mode ← header.get ".mode"
-  if mode != "A" then
-    throw <| .unsupportedMode mode.copy
-  let varInfo ← parseFinValue 5 ".varinfo" (header.getOptional ".varinfo" |>.getD "0")
-  let ddName := header.getOptional ".dd" |>.map String.Slice.copy
-  let numNodes ← parsePosValue ".nnodes" (← header.get ".nnodes")
-  let numVars ← parseNatValue ".nvars" (← header.get ".nvars")
-  let numSuppVars ← parseNatValue ".nsuppvars" (← header.get ".nsuppvars")
-  let suppVarNames ← header.getOptional ".suppvarnames" |>.mapM
-    (parseVector ".suppvarnames" numSuppVars (.ok ·.copy) "variable names")
-  let orderedVarNames ← header.getOptional ".orderedvarnames" |>.mapM
-    (parseVector ".orderedvarnames" numVars (.ok ·.copy) "variable names")
-  let ids ← parseVector ".ids" numSuppVars (parseFinValue numVars ".ids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".ids")
-  let permids ← parseVector ".permids" numSuppVars (parseFinValue numVars ".permids")
-    s!"natural numbers smaller than {numVars}" (← header.get ".permids")
-  let numRoots ← parseNatValue ".nroots" (← header.get ".nroots")
-  let rootNames ← header.getOptional ".rootnames" |>.mapM
-    (parseVector ".rootnames" numRoots (.ok ·.copy) "root names")
-  let rootIds ← parseVector ".rootids" numRoots (DddmpPointer.ofInt? numNodes)
-    s!"non-zero integers between -{numNodes.val} and {numNodes.val}" (← header.get ".rootids")
-  return ⟨version, varInfo, ddName, numNodes, numVars, numSuppVars, suppVarNames,
-    orderedVarNames, ids, permids, numRoots, rootNames, rootIds⟩
--/
-
-def parseHeader : Parser Header := do
-  let f := fun header (key, val) ↦ liftExcept <| Header'.insert? header key val
-  let header' ← foldlP f ∅ parseHeaderLine
-  liftExcept <| Header'.toHeader header'
+  liftExcept <| PartialHeader.toHeader (← parsePartialHeader ∅)
 
 /--
 The DDDMP format makes a distinction between variables and support variables. For each bdd,
