@@ -81,7 +81,8 @@ def allInputs : List (Vector Bool numVars) :=
 
 /-- Run a semantic test, returning an error message if it fails. -/
 def SemanticTest.run (t : SemanticTest) : IO (Option String) := do
-  match ← BddParser.parseBddFile t.path with
+  let s ← IO.FS.readFile t.path
+  match BddParser.parseBdd s with
   | .ok B =>
     if h : B.nvars ≤ numVars then
       let wrong := allInputs.filter fun I ↦ B[I] != t.expected I
@@ -97,7 +98,8 @@ def SemanticTest.run (t : SemanticTest) : IO (Option String) := do
 
 /-- Check that parsing a file fails, returning an error message if it does not. -/
 def runInvalid (path : System.FilePath) : IO (Option String) := do
-  match ← BddParser.parseBddFile path with
+  let s ← IO.FS.readFile path
+  match BddParser.parseBdd s with
   | .ok _ => return some "parsing succeeded, but the file is invalid"
   | .error _ => return none
 
