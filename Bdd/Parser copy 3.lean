@@ -37,7 +37,7 @@ namespace BddParser
 /-- The errors that can occur while parsing a BDD in the DDDMP format. -/
 public inductive ParserError where
   /-- The value following a keyword does not have the expected number of words. -/
-  | wrongNumberOfValues (key : String) (expectedNumber : ℕ) (expected : String) (found : ℕ)
+  | wrongNumberOfValues (expectedNumber : ℕ) (found : ℕ)
   /-- The file contains ADDs (`.add`), which are not supported. -/
   | unsupportedAdd
   /-- The file is not in text mode (`.mode A`). -/
@@ -77,8 +77,8 @@ def lineInfo (s : String.Slice) (pos : String.Pos.Raw) : Nat × Nat × String :=
   (lineNo, col, pre.toString ++ post.toString)
 
 public def ParserError.format : ParserError → Std.Format
-  | .wrongNumberOfValues key expectedNumber expected found =>
-    s!"{key} should be followed by {expectedNumber} {expected}, but found {found} values."
+  | .wrongNumberOfValues expectedNumber found =>
+    s!"Expected {expectedNumber} values, but found {found} values."
   | .unsupportedAdd => "ADDs (.add) are not supported."
   | .unsupportedMode mode =>
     s!"Only text mode (.mode A) is supported, but found .mode {mode}."
@@ -154,16 +154,15 @@ Parse a non-empty sequence of alpha-numerical characters until encountering whit
 and return the parsed string.
 -/
 def parseWord : Parser String := do
-  let stop := lookAhead <| drop 1 Char.ASCII.whitespace <|> endOfInput
-  let start ← String.singleton <$> Char.ASCII.alphanum
-  Prod.fst <$> foldlUntil String.push start stop Char.ASCII.alphanum
+  let p := tokenFilter fun c => '!' <= c && c <= 'z'
+  foldl String.push (String.singleton (← p)) p
 
 def parseVector {α} (m : ℕ) (p : Parser α) : Parser (Vector α m) := do
   let as ← takeMany (p <* dropWhitespace)
   if h : as.size = m then
     return ⟨as, h⟩
   else
-    throw <| .wrongNumberOfValues sorry m sorry as.size
+    throw <| .wrongNumberOfValues m as.size
 
 def parseOption {α} (p : Parser α) : Parser (Option α) :=
   some <$> p <|> return none
@@ -221,11 +220,13 @@ structure Header where
   /-- `.rootids`: the node of each root; a negative id denotes a complemented root. -/
   rootIds : Vector (DddmpPointer numNodes) numRoots
 
-def parseMandatoryField {α} (key : String) (p : Parser α) : Parser α := do
+def parseMandatoryField {α} (key : String) (p : Parser α) : Parser α :=
+    withErrorMessage s!"Parsing the mandatory header field {key}" do
   dropComments
   Char.string key *> dropWhitespace1 *> p <* dropWhitespace <* Char.eol
 
-def parseOptionalField {α} (key : String) (p : Parser α) : Parser (Option α) := do
+def parseOptionalField {α} (key : String) (p : Parser α) : Parser (Option α) :=
+    withErrorMessage s!"Parsing the optional header field {key}" do
   dropComments
   match ← parseOption (Char.string key) with
     | none => return none
