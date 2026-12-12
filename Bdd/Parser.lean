@@ -3,7 +3,7 @@ module
 public import Bdd.BDD
 
 import Mathlib.Data.String.Defs
-import ParseIt
+public import ParseIt
 import all Bdd.BDD
 import Bdd.Reduce
 
@@ -36,18 +36,14 @@ namespace BddParser
 
 /-- The errors that can occur while parsing a BDD in the DDDMP format. -/
 public inductive ParserError where
-  /-- The value following a keyword does not have the expected number of words. -/
+  /-- A keyword is not followed by the expected number of values. -/
   | wrongNumberOfValues (expectedNumber : ℕ) (found : ℕ)
-  /-- The file contains ADDs (`.add`), which are not supported. -/
-  | unsupportedAdd
   /-- The file is not in text mode (`.mode A`). -/
   | unsupportedMode (mode : Char)
   /-- The file does not contain exactly one root. -/
   | unsupportedRoots
   /-- A node id is not a non-zero integer between `-numNodes` and `numNodes`. -/
   | invalidNodeId (numNodes : ℕ) (found : String)
-  /-- The line after the last node is not `.end`. -/
-  | missingEnd (found : String)
   /-- The BDD is not ordered. -/
   | notOrdered
   /-- An unexpected character was found at the given position while parsing the string `s`. -/
@@ -55,7 +51,7 @@ public inductive ParserError where
   /-- Add an error message to the error `e`. -/
   | addMessage (e : ParserError) (msg : String)
 
-instance : ParseIt.Error ParserError ParseIt.CharIterator Char where
+public instance : ParseIt.Error ParserError ParseIt.CharIterator Char where
   unexpected it _ := .parseUnexpected it.internalState.slice it.internalState.pos.offset
   addMessage e _ m := .addMessage e m
 
@@ -79,13 +75,11 @@ def lineInfo (s : String.Slice) (pos : String.Pos.Raw) : Nat × Nat × String :=
 public def ParserError.format : ParserError → Std.Format
   | .wrongNumberOfValues expectedNumber found =>
     s!"Expected {expectedNumber} values, but found {found} values."
-  | .unsupportedAdd => "ADDs (.add) are not supported."
   | .unsupportedMode mode =>
     s!"Only text mode (.mode A) is supported, but found .mode {mode}."
   | .unsupportedRoots => "Currently only bdds with exactly one root are supported."
   | .invalidNodeId numNodes found =>
     s!"Expected a non-zero integer between -{numNodes} and {numNodes}, but got {found}."
-  | .missingEnd found => s!"Expected \".end\" after the last node, but found {found.quote}."
   | .notOrdered =>
     "The given bdd is not ordered. Note that the parser requires variable ordering \
     to match the variable ids, and .permids is currently ignored."
@@ -97,7 +91,7 @@ public def ParserError.format : ParserError → Std.Format
 public instance : ToString ParserError where
   toString e := e.format.pretty
 
-abbrev Parser := ParseIt.Parser ParserError ParseIt.CharIterator Char
+public abbrev Parser := ParseIt.Parser ParserError ParseIt.CharIterator Char
 
 /--
 A pointer (or node-id) in the DDDMP-file is a non-zero integer between `-numNodes` and `numNodes`.
@@ -124,16 +118,20 @@ def DddmpPointer.toPointer {numNodes} (node : DddmpPointer numNodes) :
   else
     .node ⟨2 * node.val - 3, by grind only [node.isLe, node.neZero]⟩
 
+def parseHorizontalWhitespace : Parser Char :=
+  withErrorMessage "expected a whitespace character" <|
+    tokenFilter fun c => c == ' ' || c == '\t'
+
 /-- Parse zero or more whitespace characters and ignore the results. -/
 def dropWhitespace : Parser Unit :=
-  dropMany (Char.space <|> Char.tab)
+  dropMany parseHorizontalWhitespace
 
 /-- Parse one or more whitespace characters and ignore the results. -/
 def dropWhitespace1 : Parser Unit :=
-  dropMany1 (Char.space <|> Char.tab)
+  dropMany1 parseHorizontalWhitespace
 
 def dropComments : Parser Unit :=
-  dropMany (token '#' *> dropUntil Char.eol anyToken)
+  dropMany <| (token '#' *> dropUntil Char.eol anyToken) <|> Char.eol
 
 def parseFin (n : ℕ) : Parser (Fin n) := do
   let i ← Char.ASCII.parseNat
@@ -150,15 +148,15 @@ def parsePos : Parser { n // 0 < n } := do
     throwUnexpectedWithMessage none s!"Expected a positive natural number."
 
 /--
-Parse a non-empty sequence of alpha-numerical characters until encountering whitespace,
+Parse a non-empty sequence of non-whitespace characters until encountering whitespace,
 and return the parsed string.
 -/
 def parseWord : Parser String := do
-  let p := tokenFilter fun c => '!' <= c && c <= 'z'
+  let p := tokenFilter (! ·.isWhitespace)
   foldl String.push (String.singleton (← p)) p
 
 def parseVector {α} (m : ℕ) (p : Parser α) : Parser (Vector α m) := do
-  let as ← takeMany (p <* dropWhitespace)
+  let as ← sepBy dropWhitespace1 p
   if h : as.size = m then
     return ⟨as, h⟩
   else
@@ -223,14 +221,14 @@ structure Header where
 def parseMandatoryField {α} (key : String) (p : Parser α) : Parser α :=
     withErrorMessage s!"Parsing the mandatory header field {key}" do
   dropComments
-  Char.string key *> dropWhitespace1 *> p <* dropWhitespace <* Char.eol
+  Char.string key *> dropWhitespace *> p <* dropWhitespace <* Char.eol
 
 def parseOptionalField {α} (key : String) (p : Parser α) : Parser (Option α) :=
     withErrorMessage s!"Parsing the optional header field {key}" do
   dropComments
   match ← parseOption (Char.string key) with
     | none => return none
-    | some _ => some <$> (dropWhitespace1 *> p <* dropWhitespace <* Char.eol)
+    | some _ => some <$> (dropWhitespace *> p <* dropWhitespace <* Char.eol)
 
 def parseHeader : Parser Header := do
   let version ← parseOptionalField ".ver" parseWord
@@ -278,7 +276,7 @@ def parseNode (header : Header) (id : ℕ) :
   let var ← parseVar header <* dropWhitespace1
   let high ← parseDddmpPointer header.numNodes <* dropWhitespace1
   let low ← parseDddmpPointer header.numNodes <* dropWhitespace <* Char.eol
-  return ⟨var, high.toPointer, low.toPointer⟩
+  return ⟨var, low.toPointer, high.toPointer⟩
 
 /--
 The DDDMP library uses a node for representing `⊤`. In contrast, in this bdd library there is
@@ -297,7 +295,7 @@ def checkTopNode (header : Header) : Parser Unit :=
     Char.string "0" *> dropWhitespace1
     Char.string "0" *> dropWhitespace <* Char.eol
 
-def parseBdd' : Parser ((n m : ℕ) × Bdd n m) := do
+def parseRawBdd : Parser ((n m : ℕ) × Bdd n m) := do
   let header ← parseHeader
   if h1 : header.rootIds.size ≠ 1 then
     throw .unsupportedRoots
@@ -305,18 +303,23 @@ def parseBdd' : Parser ((n m : ℕ) × Bdd n m) := do
     parseMandatoryField ".nodes" <| return ()
     checkTopNode header
     let pos_nodes ← (Vector.range' 2 (header.numNodes - 1)).mapM (parseNode header)
-    Char.string ".end" *> dropWhitespace
+    Char.string ".end" *> dropWhitespace <* (drop 1 Char.eol <|> endOfInput)
     let root := header.rootIds[0]
     let nodes := (pos_nodes.flatMap fun N ↦ #v[N, N.compl]).cast (by omega)
     return ⟨header.numVars, 2 * (header.numNodes - 1), Bdd.mk nodes root.toPointer⟩
 
-public def parseBdd (s : String.Slice) : Except ParserError BDD := do
-  let ⟨n, m, B⟩ ← parseBdd'.parseSlice s
+/-- Bdd parser for the DDDMP-format. Ignores lines after `.end`. -/
+public def parseBdd' : Parser BDD := do
+  let ⟨n, m, B⟩ ← parseRawBdd
   if h1 : B.isOrdered then
     let O : OBdd n m := ⟨B, B.ordered_of_isOrdered h1⟩
     let ⟨⟨s, O'⟩, h, _⟩ := Reduce.oreduce O
     return ⟨n, s, O', h⟩
   else
     throw .notOrdered
+
+/-- Parse a bdd from the DDDMP-format. Lines after `.end` are ignored. -/
+public def parseBdd (s : String.Slice) : Except ParserError BDD := do
+  parseBdd'.parseSlice s
 
 end BddParser
