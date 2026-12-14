@@ -1,3 +1,3 @@
 module
 
-public import Bdd.BDD
+public import Bdd.Parser
