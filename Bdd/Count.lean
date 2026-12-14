@@ -3,7 +3,6 @@ module
 public import Mathlib.Data.Fintype.Vector
 public import Bdd.Basic
 
-import Std.Data.HashMap.Lemmas
 import Mathlib.Data.Fintype.BigOperators
 
 namespace Count

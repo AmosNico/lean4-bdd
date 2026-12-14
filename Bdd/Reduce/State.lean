@@ -1,10 +1,6 @@
 module
 
-public import Mathlib.Data.Prod.Lex
-public import Mathlib.Data.Sum.Order
 public import Bdd.Basic
-
-import Bdd.Collect
 
 open Pointer (Reachable)
 open Bdd

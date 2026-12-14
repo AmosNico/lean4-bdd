@@ -1,5 +1,6 @@
 module
 
+public import Mathlib.Data.Prod.Lex
 public import Bdd.Reduce.State
 import Bdd.Reduce.Populate
 

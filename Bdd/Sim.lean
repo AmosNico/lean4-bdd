@@ -1,7 +1,6 @@
 module
 
 public import Bdd.Basic
-import Std.Data.HashMap.Lemmas
 
 namespace Sim
 

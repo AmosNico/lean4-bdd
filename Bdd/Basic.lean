@@ -2,18 +2,11 @@ module
 
 public import Mathlib.Data.Fintype.Sum
 public import Mathlib.Tactic.DeriveFintype
-import Init.Data.ToString.Basic
-import Mathlib.Data.Fintype.Vector
-import Mathlib.Data.Sum.Order
-import Mathlib.Tactic.Linarith
-import Std.Data.HashSet.Lemmas
-
 public import Bdd.Nary
 public import Bdd.DecisionTree
 
-import Mathlib.Data.Fintype.Vector
+import Std.Data.HashSet.Lemmas
 import Mathlib.Tactic.Linarith
-import Mathlib.Tactic.DeriveFintype
 
 public section
 

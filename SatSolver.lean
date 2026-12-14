@@ -1,7 +1,6 @@
 module
 
 import Bdd.Sat
-import Std.Sat.CNF.Basic
 
 def parseDimacs (n : Nat) [NeZero n] (lines : Array String) : Std.Sat.CNF (Fin n) :=
   Std.Sat.CNF.mk <| lines.filter (fun l => ¬l.startsWith "p" ∧ ¬l.startsWith "c")
