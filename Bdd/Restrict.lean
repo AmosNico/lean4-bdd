@@ -598,7 +598,6 @@ public lemma orestrict_correct {n m b i} {O : OBdd n m} :
   let r := restrict_helper O b i initial
   have ⟨h1, h2, h3⟩ := restrict_helper_correct O b i initial rfl inv_initial
   rw [orestrict]
-  split
   exact (h1.2 _ r.2 h2).2.2.2.2
 
 end Restrict

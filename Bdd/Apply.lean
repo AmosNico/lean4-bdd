@@ -1048,7 +1048,6 @@ public lemma oapply_correct {n m n' m'} (op : Bool → Bool → Bool) (O : OBdd 
   let r := apply_helper op O U initial
   have ⟨h1, h2, h3⟩ := apply_helper_correct op O U initial inv_initial rfl
   rw [oapply]
-  split
   exact (h1.2 _ r.2 h2).2.2.2.2.2
 
 end Apply
